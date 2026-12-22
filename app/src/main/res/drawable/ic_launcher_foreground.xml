@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- 倒计时环：留出右上缺口，代表 TOTP 周期 -->
+    <path android:pathData="M67.0,31.52 A26,26 0 1 1 37.29,34.08"
+        android:strokeColor="#D9A55A" android:strokeWidth="5.5"
+        android:strokeLineCap="round" android:fillColor="#00000000" />
+    <!-- 中央 6 个圆点，代表六位验证码 -->
+    <path android:pathData="M47.3,48 a3.3,3.3 0 1 0 -6.6,0 a3.3,3.3 0 1 0 6.6,0"
+        android:fillColor="#EEF0F5" />
+    <path android:pathData="M57.3,48 a3.3,3.3 0 1 0 -6.6,0 a3.3,3.3 0 1 0 6.6,0"
+        android:fillColor="#EEF0F5" />
+    <path android:pathData="M67.3,48 a3.3,3.3 0 1 0 -6.6,0 a3.3,3.3 0 1 0 6.6,0"
+        android:fillColor="#EEF0F5" />
+    <path android:pathData="M47.3,60 a3.3,3.3 0 1 0 -6.6,0 a3.3,3.3 0 1 0 6.6,0"
+        android:fillColor="#EEF0F5" />
+    <path android:pathData="M57.3,60 a3.3,3.3 0 1 0 -6.6,0 a3.3,3.3 0 1 0 6.6,0"
+        android:fillColor="#EEF0F5" />
+    <path android:pathData="M67.3,60 a3.3,3.3 0 1 0 -6.6,0 a3.3,3.3 0 1 0 6.6,0"
+        android:fillColor="#EEF0F5" />
+</vector>

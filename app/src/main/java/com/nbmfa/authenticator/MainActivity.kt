@@ -1,0 +1,364 @@
+package com.nbmfa.authenticator
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class MainActivity : FragmentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        setContent { App() }
+    }
+}
+
+sealed interface Route {
+    data object Home : Route
+    data object Scan : Route
+    data object Io : Route
+    data class Detail(val id: String) : Route
+    data object Manual : Route
+    data class Password(val exporting: Boolean, val text: String?) : Route
+    data class ExportQr(val index: Int) : Route
+}
+
+@Composable
+fun App() {
+    val context = LocalContext.current
+    val activity = context as FragmentActivity
+    val vault = remember { Vault(context) }
+    val scope = rememberCoroutineScope()
+    var unlocked by remember { mutableStateOf(false) }
+    var accounts by remember { mutableStateOf<List<Account>>(emptyList()) }
+    var toast by remember { mutableStateOf<String?>(null) }
+    val stack = remember { mutableStateListOf<Route>(Route.Home) }
+
+    fun flash(text: String) {
+        toast = text
+        scope.launch {
+            delay(1600)
+            if (toast == text) toast = null
+        }
+    }
+
+    fun persist(list: List<Account>) {
+        accounts = list
+        vault.save(list)
+    }
+
+    fun addAccounts(incoming: List<Account>): Int {
+        if (incoming.isEmpty()) {
+            flash("没有找到可导入的账户")
+            return 0
+        }
+        val keys = accounts.map { "${it.issuer}|${it.account}|${it.secret}" }.toMutableSet()
+        val added = incoming.filter { keys.add("${it.issuer}|${it.account}|${it.secret}") }
+        val dup = incoming.size - added.size
+        if (added.isEmpty()) {
+            flash("账户已存在")
+            return 0
+        }
+        persist(accounts + added)
+        flash(
+            when {
+                dup > 0 -> "已添加 ${added.size} 个，$dup 个重复已跳过"
+                added.size > 1 -> "已添加 ${added.size} 个账户"
+                else -> "已添加账户"
+            }
+        )
+        return added.size
+    }
+
+    fun showRoot(route: Route) {
+        stack.clear()
+        stack.add(route)
+    }
+
+    fun back() {
+        if (stack.size > 1) stack.removeAt(stack.lastIndex)
+    }
+
+    fun shareText(body: String, ext: String, mime: String, title: String) {
+        try {
+            val dir = File(context.cacheDir, "export").apply { mkdirs() }
+            val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val file = File(dir, "nb-mfa-$date.$ext")
+            file.writeText(body)
+            val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.startActivity(Intent.createChooser(intent, title))
+        } catch (e: Exception) {
+            flash(e.message ?: "导出失败")
+        }
+    }
+
+    fun importDecoded(raw: String) {
+        val text = raw.trim()
+        try {
+            val list = when {
+                text.startsWith("otpauth-migration://") -> parseMigration(text)
+                text.contains("otpauth://") -> parseText(text)
+                isBackup(text) -> {
+                    val unlockedBackup = try {
+                        readBackup(text, null)
+                    } catch (e: Exception) {
+                        if (e.message == PASSWORD_REQUIRED) {
+                            stack.add(Route.Password(exporting = false, text = text))
+                            return
+                        }
+                        throw e
+                    }
+                    unlockedBackup
+                }
+                else -> parseScan(text)
+            }
+            if (addAccounts(list) > 0) showRoot(Route.Home)
+        } catch (e: Exception) {
+            flash(e.message ?: "无法识别这个二维码")
+        }
+    }
+
+    fun importFileText(text: String) {
+        if (isBackup(text)) {
+            try {
+                if (addAccounts(readBackup(text, null)) > 0) showRoot(Route.Home)
+            } catch (e: Exception) {
+                if (e.message == PASSWORD_REQUIRED) stack.add(Route.Password(exporting = false, text = text))
+                else flash(e.message ?: "无法读取备份")
+            }
+            return
+        }
+        try {
+            if (addAccounts(parseText(text)) > 0) showRoot(Route.Home)
+        } catch (e: Exception) {
+            flash(e.message ?: "无法识别这个文件")
+        }
+    }
+
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (text.isBlank()) flash("文件是空的") else importFileText(text)
+            } catch (e: Exception) {
+                flash(e.message ?: "无法读取文件")
+            }
+        }
+    }
+
+    val pickAlbum = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            val raw = decodeImageUri(context, uri)
+            if (raw == null) flash("照片里没有找到二维码") else importDecoded(raw)
+        }
+    }
+
+    fun unlock() {
+        if (Bio.available(activity)) {
+            Bio.confirm(activity, "解锁验证器", onSuccess = {
+                accounts = vault.load()
+                unlocked = true
+            })
+        } else {
+            accounts = vault.load()
+            unlocked = true
+        }
+    }
+
+    LaunchedEffect(Unit) { unlock() }
+
+    if (!unlocked) {
+        Page {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Ico(R.drawable.ic_shield, C.brass, 32.dp)
+                    Text("验证器已锁定", color = C.t1, fontSize = 16.sp)
+                    Text("解锁后查看验证码", color = C.t3, fontSize = 13.sp, modifier = Modifier.clickable { unlock() })
+                }
+            }
+        }
+        return
+    }
+
+    val current = stack.last()
+    val rootTab = when (current) {
+        Route.Home -> Tab.Codes
+        Route.Scan -> Tab.Scan
+        Route.Io -> Tab.Io
+        else -> null
+    }
+
+    BackHandler(enabled = true) {
+        when {
+            stack.size > 1 -> back()
+            current == Route.Scan -> showRoot(Route.Home)
+        }
+    }
+
+    Page(haze = current != Route.Scan) {
+        when (current) {
+            Route.Home -> HomeScreen(
+                accounts = accounts,
+                onCopy = { code ->
+                    val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("验证码", code))
+                    flash("已复制")
+                },
+                onDetail = { stack.add(Route.Detail(it)) },
+            )
+
+            Route.Scan -> ScanScreen(
+                active = true,
+                onClose = { showRoot(Route.Home) },
+                onDecoded = { importDecoded(it) },
+                onManual = { stack.add(Route.Manual) },
+                onMessage = { flash(it) },
+            )
+
+            Route.Io -> IoScreen(
+                accounts = accounts,
+                onEncryptedExport = { stack.add(Route.Password(exporting = true, text = null)) },
+                onPlainExport = { shareText(makeBackup(accounts, null).toText(), "json", "application/json", "导出") },
+                onTextExport = { shareText(accounts.joinToString("\n") { toUri(it) }, "txt", "text/plain", "导出") },
+                onQrExport = { stack.add(Route.ExportQr(0)) },
+                onPickFile = { pickFile.launch(arrayOf("*/*")) },
+                onAlbumImport = {
+                    pickAlbum.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+            )
+
+            is Route.Detail -> {
+                val acc = accounts.find { it.id == (current as Route.Detail).id }
+                if (acc == null) {
+                    back()
+                } else {
+                    DetailScreen(
+                        acc = acc,
+                        onBack = { back() },
+                        onSave = { issuer, account ->
+                            persist(accounts.map { if (it.id == acc.id) it.copy(issuer = issuer.ifEmpty { "未命名" }, account = account) else it })
+                            flash("已保存")
+                        },
+                        onDelete = {
+                            val doDelete = {
+                                persist(accounts.filterNot { it.id == acc.id })
+                                flash("已删除")
+                                showRoot(Route.Home)
+                            }
+                            if (Bio.available(activity)) {
+                                Bio.confirm(activity, "删除账户", "验证身份后删除 ${acc.issuer}", onSuccess = doDelete)
+                            } else {
+                                doDelete()
+                            }
+                        },
+                        onCopy = { text ->
+                            val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("otpauth", text))
+                            flash("已复制")
+                        },
+                    )
+                }
+            }
+
+            Route.Manual -> ManualScreen(
+                onBack = { back() },
+                onAddUri = { link ->
+                    try {
+                        if (addAccounts(listOf(parseUri(link))) > 0) showRoot(Route.Home)
+                    } catch (e: Exception) {
+                        flash(e.message ?: "无法解析链接")
+                    }
+                },
+                onAddManual = { issuer, account, secret ->
+                    try {
+                        if (addAccounts(listOf(newAccount(issuer, account, secret))) > 0) showRoot(Route.Home)
+                    } catch (e: Exception) {
+                        flash(e.message ?: "密钥格式不对")
+                    }
+                },
+            )
+
+            is Route.Password -> {
+                val route = current as Route.Password
+                PasswordScreen(
+                    exporting = route.exporting,
+                    onBack = { back() },
+                    onSubmit = { password ->
+                        if (route.exporting) {
+                            shareText(makeBackup(accounts, password).toText(), "json", "application/json", "导出加密备份")
+                            back()
+                            null
+                        } else {
+                            try {
+                                val list = readBackup(route.text.orEmpty(), password)
+                                if (addAccounts(list) > 0) showRoot(Route.Home)
+                                null
+                            } catch (e: Exception) {
+                                e.message ?: "解锁失败"
+                            }
+                        }
+                    },
+                )
+            }
+
+            is Route.ExportQr -> ExportQrScreen(
+                accounts = accounts,
+                startIndex = (current as Route.ExportQr).index,
+                onBack = { back() },
+            )
+        }
+
+        if (rootTab != null && rootTab != Tab.Scan) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                BottomBar(current = rootTab, onSelect = { tab ->
+                    when (tab) {
+                        Tab.Codes -> showRoot(Route.Home)
+                        Tab.Scan -> showRoot(Route.Scan)
+                        Tab.Io -> showRoot(Route.Io)
+                    }
+                })
+            }
+        }
+        Toast(toast)
+    }
+}
