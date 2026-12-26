@@ -11,3 +11,4 @@ local.properties
 
 debug.keystore
 dist/
+keystore.properties
