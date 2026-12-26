@@ -140,7 +140,20 @@ fun HomeScreen(
     }
     val haze = LocalHaze.current
     Column(Modifier.fillMaxSize()) {
-        PageHeader("验证码", "${accounts.size} 个账户")
+        PageHeader(
+            "验证码",
+            "${accounts.size} 个账户",
+            trailing = {
+                Glass(radius = 22.dp) {
+                    Box(
+                        Modifier.size(44.dp)
+                            .semantics { contentDescription = "扫码添加" }
+                            .clickable(onClick = onScan),
+                        contentAlignment = Alignment.Center,
+                    ) { Ico(R.drawable.ic_scan, C.t1, 20.dp) }
+                }
+            },
+        )
         if (accounts.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(
@@ -743,7 +756,7 @@ fun IoScreen(
     }
 }
 
-enum class Tab { Codes, Scan, Io }
+enum class Tab { Codes, Io }
 
 @Composable
 fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
@@ -751,7 +764,6 @@ fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
         Glass(Modifier.fillMaxWidth(), radius = 28.dp, blur = true) {
             Row(Modifier.fillMaxWidth().height(58.dp), verticalAlignment = Alignment.CenterVertically) {
                 TabItem("验证码", R.drawable.ic_shield, current == Tab.Codes, Modifier.weight(1f)) { onSelect(Tab.Codes) }
-                TabItem("扫码", R.drawable.ic_scan, current == Tab.Scan, Modifier.weight(1f)) { onSelect(Tab.Scan) }
                 TabItem("导入导出", R.drawable.ic_swap, current == Tab.Io, Modifier.weight(1f)) { onSelect(Tab.Io) }
             }
         }

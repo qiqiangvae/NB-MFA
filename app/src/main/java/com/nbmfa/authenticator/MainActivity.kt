@@ -245,7 +245,6 @@ fun App() {
     val current = stack.last()
     val rootTab = when (current) {
         Route.Home -> Tab.Codes
-        Route.Scan -> Tab.Scan
         Route.Io -> Tab.Io
         else -> null
     }
@@ -396,12 +395,11 @@ fun App() {
             }
         }
 
-        if (rootTab != null && rootTab != Tab.Scan) {
+        if (rootTab != null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                 BottomBar(current = rootTab, onSelect = { tab ->
                     when (tab) {
                         Tab.Codes -> showRoot(Route.Home)
-                        Tab.Scan -> showRoot(Route.Scan)
                         Tab.Io -> showRoot(Route.Io)
                     }
                 })
