@@ -1,13 +1,18 @@
 package com.nbmfa.authenticator
 
+import android.animation.ValueAnimator
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,6 +28,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -59,10 +65,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -71,6 +81,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -83,7 +94,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.hazeSource
+import kotlin.math.abs
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * 「复制验证码」的纯视觉反馈：900ms 铜色闪光包络 + 倒计时环手绘对勾 + 数字轻微放大。
@@ -867,37 +880,160 @@ fun PasteImportScreen(onBack: () -> Unit, onImport: (String) -> Unit, onMessage:
 
 enum class Tab { Codes, Io }
 
+/** 「液态玻璃」选中滑块的尺寸 / 手感常量。 */
+private object LiquidTab {
+    val Pad = 6.dp
+    val Height = 42.dp
+    val RadiusRest = 17.dp
+    val RadiusMoving = 21.dp
+    const val StretchMax = 0.10f
+    const val SquashCoef = 0.24f
+    const val VelNorm = 12f
+    const val SweepMs = 520
+    val SweepWidth = 28.dp
+    const val EnterDelayMs = 140
+    const val EnterMs = 180
+    const val LeaveMs = 140
+
+    /** 落位会有一点过冲（dampingRatio < 1），但不会来回弹。 */
+    val SlideSpec = spring<Float>(dampingRatio = 0.62f, stiffness = Spring.StiffnessLow, visibilityThreshold = 0.001f)
+}
+
 @Composable
 fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
+    val slot = remember { Animatable(current.ordinal.toFloat()) }
+    val sweep = remember { Animatable(0f) }
+    // 系统关闭动画时只换 spec，位置仍然算准，只是不播
+    val animated = ValueAnimator.areAnimatorsEnabled()
+    LaunchedEffect(current) {
+        launch { slot.animateTo(current.ordinal.toFloat(), if (animated) LiquidTab.SlideSpec else snap()) }
+        launch {
+            sweep.snapTo(if (animated) 0f else 1f)
+            sweep.animateTo(1f, if (animated) tween(LiquidTab.SweepMs, easing = FastOutSlowInEasing) else snap())
+        }
+    }
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Glass(Modifier.fillMaxWidth(), radius = 28.dp, blur = true) {
-            Row(Modifier.fillMaxWidth().height(58.dp), verticalAlignment = Alignment.CenterVertically) {
-                TabItem("验证码", R.drawable.ic_shield, current == Tab.Codes, Modifier.weight(1f)) { onSelect(Tab.Codes) }
-                TabItem("导入导出", R.drawable.ic_swap, current == Tab.Io, Modifier.weight(1f)) { onSelect(Tab.Io) }
+            BoxWithConstraints(Modifier.fillMaxWidth().height(58.dp)) {
+                val slotW = maxWidth / 2
+                val baseW = slotW - LiquidTab.Pad * 2
+                // 指示器画在 tab 内容下面；纯装饰，不进语义树
+                Box(Modifier.fillMaxSize()) {
+                    LiquidIndicator(slot, sweep, slotW, baseW)
+                    Row(Modifier.fillMaxWidth().height(58.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TabItem("验证码", R.drawable.ic_shield, current == Tab.Codes, Modifier.weight(1f)) { onSelect(Tab.Codes) }
+                        TabItem("导入导出", R.drawable.ic_swap, current == Tab.Io, Modifier.weight(1f)) { onSelect(Tab.Io) }
+                    }
+                }
             }
         }
     }
 }
 
+/**
+ * 选中滑块本体。
+ * slot.value / slot.velocity / sweep.value 只在 graphicsLayer 与 onDrawBehind 里读，
+ * 所以位移和扫光全程不触发重组。
+ */
+@Composable
+private fun LiquidIndicator(
+    slot: Animatable<Float, AnimationVector1D>,
+    sweep: Animatable<Float, AnimationVector1D>,
+    slotW: Dp,
+    baseW: Dp,
+) {
+    // 没有真实模糊（低版本 / 无 haze）时把底纱压暗一档，避免糊成一块白
+    val haze = LocalHaze.current
+    val veilTop = if (haze == null) 0x10FFFFFF else 0x16FFFFFF
+    Box(
+        Modifier
+            .clearAndSetSemantics {}
+            .padding(top = 8.dp)
+            .width(baseW)
+            .height(LiquidTab.Height)
+            .graphicsLayer {
+                val v = slot.velocity
+                val vN = (abs(v) / LiquidTab.VelNorm).coerceIn(0f, 1f)
+                translationX = slot.value * slotW.toPx() + LiquidTab.Pad.toPx()
+                // 速度驱动拉伸：沿运动方向变长、垂直方向压扁
+                val stretch = 1f + LiquidTab.StretchMax * vN
+                scaleX = stretch
+                scaleY = 1f - LiquidTab.SquashCoef * (stretch - 1f)
+                transformOrigin = TransformOrigin(if (v >= 0f) 0f else 1f, 0.5f)
+            }
+            .drawWithCache {
+                // 静态层预先建好 brush，绘制期不再分配
+                val px = 1.dp.toPx()
+                val inset = 0.5.dp.toPx()
+                val base = Brush.verticalGradient(listOf(Color(veilTop), Color(0x0AFFFFFF), Color(0x05FFFFFF)))
+                val innerEdge = Brush.verticalGradient(listOf(Color(0x00000000), Color(0x1A000000)))
+                val rim = Brush.horizontalGradient(listOf(Color(0x00FFFFFF), Color(0x66FFFFFF), Color(0x00FFFFFF)))
+                val sideLight = Brush.verticalGradient(
+                    listOf(Color(0x00FFFFFF), Color(0x2EFFFFFF), Color(0x0FFFFFFF), Color(0x00FFFFFF))
+                )
+                val rRest = LiquidTab.RadiusRest.toPx()
+                val rMoving = LiquidTab.RadiusMoving.toPx()
+                val sweepW = LiquidTab.SweepWidth.toPx()
+                val innerSize = Size(size.width - inset * 2, size.height - inset * 2)
+                val innerTopLeft = Offset(inset, inset)
+                onDrawBehind {
+                    val v = slot.velocity
+                    val vN = (abs(v) / LiquidTab.VelNorm).coerceIn(0f, 1f)
+                    val full = Size(size.width, size.height)
+                    // 越快圆角越圆（A 折射底 / B 内压边 / C 高光弧共用）
+                    val cr = CornerRadius(rRest + (rMoving - rRest) * vN)
+
+                    drawRoundRect(base, Offset.Zero, full, cr) // A 折射底
+                    drawRoundRect(C.brass.copy(alpha = 0.15f * vN), Offset.Zero, full, cr) // 速度越快越偏铜色
+                    drawRoundRect(innerEdge, innerTopLeft, innerSize, cr, style = Stroke(px)) // B 内压边
+                    drawArc( // C 上半圈高光
+                        rim,
+                        startAngle = 200f,
+                        sweepAngle = 140f,
+                        useCenter = false,
+                        topLeft = innerTopLeft,
+                        size = innerSize,
+                        style = Stroke(px),
+                    )
+                    drawRect(sideLight, topLeft = Offset(size.width * 0.06f, 0f), size = Size(size.width * 0.24f, size.height)) // D 左侧竖向高光
+
+                    // 落位扫光：只在切换后的一瞬间扫一遍，不常驻
+                    val s = sweep.value
+                    if (s > 0.001f && s < 0.999f) {
+                        val x = -sweepW + (size.width + sweepW) * s
+                        drawRect(
+                            Brush.horizontalGradient(
+                                listOf(Color(0x00FFFFFF), Color(0x40FFFFFF), Color(0x00FFFFFF)),
+                                startX = x,
+                                endX = x + sweepW,
+                            ),
+                            Offset.Zero,
+                            full,
+                        )
+                    }
+                }
+            }
+    )
+}
+
 @Composable
 private fun TabItem(label: String, icon: Int, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
-    val bg by animateColorAsState(
-        if (active) C.t1 else Color.Transparent,
-        animationSpec = tween(200),
-        label = "tabBg",
-    )
+    val haptic = LocalHapticFeedback.current
+    val animated = ValueAnimator.areAnimatorsEnabled()
     val fg by animateColorAsState(
-        if (active) C.ink else C.t3,
-        animationSpec = tween(200),
+        if (active) C.t1 else C.t3,
+        animationSpec = if (!animated) snap()
+        else if (active) tween(durationMillis = LiquidTab.EnterMs, delayMillis = LiquidTab.EnterDelayMs)
+        else tween(durationMillis = LiquidTab.LeaveMs, delayMillis = 0),
         label = "tabFg",
     )
     Column(
         modifier
             .padding(horizontal = 6.dp)
-            .clip(shape)
-            .background(bg)
-            .clickable(onClick = onClick)
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                onClick()
+            }
             .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
