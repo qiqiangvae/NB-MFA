@@ -2,8 +2,9 @@ package com.nbmfa.authenticator
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -56,16 +57,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
@@ -75,6 +82,46 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
+
+/**
+ * 「复制验证码」的纯视觉反馈：900ms 铜色闪光包络 + 倒计时环手绘对勾 + 数字轻微放大。
+ * 进度 p: 0→1 线性推进，各元素在自己的时间窗里走钟形包络；p == 1 时全部归零，即静止态。
+ */
+private object CopyFlash {
+    const val Ms = 900
+    const val RowMs = 620
+
+    private fun ramp(p: Float, from: Float, to: Float): Float = ((p - from) / (to - from)).coerceIn(0f, 1f)
+
+    fun bump(p: Float, inFrom: Float, inTo: Float, holdTo: Float, outTo: Float): Float = when {
+        p <= inFrom || p >= outTo -> 0f
+        p < inTo -> FastOutSlowInEasing.transform(ramp(p, inFrom, inTo))
+        p <= holdTo -> 1f
+        else -> 1f - FastOutLinearInEasing.transform(ramp(p, holdTo, outTo))
+    }
+
+    fun rimT(p: Float) = bump(p, 0f, 0.12f, 0.47f, 1f)
+    fun bloomT(p: Float) = bump(p, 0.07f, 0.24f, 0.47f, 0.91f)
+    fun pulseT(p: Float) = bump(p, 0.09f, 0.31f, 0.47f, 0.87f)
+    fun arcDimT(p: Float) = bump(p, 0.07f, 0.22f, 0.47f, 0.96f)
+    fun digitAlpha(p: Float) = 1f - bump(p, 0.07f, 0.22f, 0.69f, 0.91f)
+
+    fun checkTrim(p: Float): Float =
+        if (p <= 0.10f) 0f else FastOutSlowInEasing.transform(ramp(p, 0.10f, 0.42f))
+
+    fun checkAlpha(p: Float): Float = when {
+        p < 0.10f -> 0f
+        p < 0.69f -> 1f
+        p < 0.96f -> 1f - ramp(p, 0.69f, 0.96f)
+        else -> 0f
+    }
+
+    /** 详情页 otpauth 行：铜色洗底，0–110ms 升起、110–380ms 保持、到 620ms 落回 0。 */
+    fun rowWashT(p: Float) = bump(p, 0f, 110f / RowMs, 380f / RowMs, 1f)
+
+    /** 详情页 otpauth 行：对勾，60–170ms 淡入、170–420ms 保持、420–600ms 淡出。 */
+    fun rowCheckAlpha(p: Float) = bump(p, 60f / RowMs, 170f / RowMs, 420f / RowMs, 600f / RowMs)
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -127,28 +174,43 @@ fun HomeScreen(
             ) {
                 items(accounts, key = { it.id }) { acc ->
                     val st = codeAt(acc, now)
+                    val flash = remember(acc.id) { Animatable(1f) }
+                    var copyTick by remember(acc.id) { mutableIntStateOf(0) }
                     var copied by remember(acc.id) { mutableStateOf(false) }
                     var menu by remember(acc.id) { mutableStateOf(false) }
                     val haptic = LocalHapticFeedback.current
+
+                    LaunchedEffect(copyTick) {
+                        if (copyTick == 0) return@LaunchedEffect
+                        flash.snapTo(0f)
+                        flash.animateTo(1f, tween(CopyFlash.Ms, easing = LinearEasing))
+                        delay(200)
+                        copied = false
+                    }
 
                     val copy: () -> Unit = {
                         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                         onCopy(st.code)
                         copied = true
+                        copyTick++
                     }
 
-                    LaunchedEffect(copied) {
-                        if (copied) {
-                            delay(1200)
-                            copied = false
-                        }
-                    }
-
-                    Glass(Modifier.fillMaxWidth(), radius = 24.dp) {
+                    // flash.value 只在绘制阶段（graphicsLayer / Canvas / drawWithCache）读，组合体里读会每帧重组
+                    Glass(
+                        Modifier.fillMaxWidth(),
+                        radius = 24.dp,
+                        rim = { lerp(C.hair, C.brass.copy(alpha = 0.55f), CopyFlash.rimT(flash.value)) },
+                        bloom = { CopyFlash.bloomT(flash.value) },
+                    ) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Row(
                                 Modifier.weight(1f)
-                                    .semantics(mergeDescendants = true) {}
+                                    .semantics(mergeDescendants = true) {
+                                        if (copied) {
+                                            liveRegion = LiveRegionMode.Polite
+                                            stateDescription = "已复制"
+                                        }
+                                    }
                                     .combinedClickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null,
@@ -164,24 +226,24 @@ fun HomeScreen(
                                     Text(acc.issuer, color = C.t1, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(acc.account, color = C.t3, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                Crossfade(targetState = copied, animationSpec = tween(120), label = "copied") { isCopied ->
-                                    if (isCopied) {
-                                        Text("已复制", color = C.brass, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
-                                    } else {
-                                        Text(
-                                            formatCode(st.code),
-                                            color = C.t1,
-                                            fontSize = 24.sp,
-                                            fontFamily = Mono,
-                                            letterSpacing = 1.5.sp,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.semantics { contentDescription = st.code.chunked(1).joinToString(" ") },
-                                        )
-                                    }
-                                }
+                                Text(
+                                    formatCode(st.code),
+                                    color = C.t1,
+                                    fontSize = 24.sp,
+                                    fontFamily = Mono,
+                                    letterSpacing = 1.5.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .graphicsLayer {
+                                            val s = 1f + 0.03f * CopyFlash.pulseT(flash.value)
+                                            scaleX = s
+                                            scaleY = s
+                                        }
+                                        .semantics { contentDescription = st.code.chunked(1).joinToString(" ") },
+                                )
                                 Spacer(Modifier.width(10.dp))
-                                CountdownRing(st.left, acc.period, 26.dp)
+                                CountdownRing(st.left, acc.period, 26.dp, copyProgress = { flash.value })
                             }
                             Box(
                                 Modifier.size(44.dp).clip(CircleShape).clickable { menu = true },
@@ -223,7 +285,7 @@ private fun MoreDots(tint: Color = C.t3) {
 }
 
 @Composable
-fun CountdownRing(left: Int, period: Int, size: Dp, showText: Boolean = true) {
+fun CountdownRing(left: Int, period: Int, size: Dp, showText: Boolean = true, copyProgress: () -> Float = { 1f }) {
     val diameter = size
     val target = if (period > 0) (left.toFloat() / period).coerceIn(0f, 1f) else 0f
     val sweep by animateFloatAsState(
@@ -242,10 +304,33 @@ fun CountdownRing(left: Int, period: Int, size: Dp, showText: Boolean = true) {
             val inset = sw / 2f
             val ringSize = Size(this.size.width - sw, this.size.height - sw)
             val topLeft = Offset(inset, inset)
+            val p = copyProgress()
             drawArc(C.hair, 0f, 360f, false, topLeft = topLeft, size = ringSize, style = Stroke(sw))
-            drawArc(color, -90f, 360f * sweep, false, topLeft = topLeft, size = ringSize, style = Stroke(sw, cap = StrokeCap.Round))
+            drawArc(
+                color.copy(alpha = color.alpha * (1f - 0.62f * CopyFlash.arcDimT(p))),
+                -90f, 360f * sweep, false, topLeft = topLeft, size = ringSize,
+                style = Stroke(sw, cap = StrokeCap.Round),
+            )
+            // 复制成功时在环内手绘一个对勾，两段折线按 checkTrim 依次画出来
+            val ca = CopyFlash.checkAlpha(p)
+            if (ca > 0.01f) {
+                val t = CopyFlash.checkTrim(p)
+                val t1 = (t / 0.42f).coerceAtMost(1f)
+                val t2 = ((t - 0.42f) / 0.58f).coerceAtLeast(0f)
+                val a = Offset(this.size.width * 0.28f, this.size.height * 0.54f)
+                val b = Offset(this.size.width * 0.43f, this.size.height * 0.69f)
+                val c = Offset(this.size.width * 0.74f, this.size.height * 0.34f)
+                val pen = C.brass.copy(alpha = ca)
+                drawLine(pen, a, a + (b - a) * t1, strokeWidth = sw, cap = StrokeCap.Round)
+                if (t2 > 0f) drawLine(pen, b, b + (c - b) * t2, strokeWidth = sw, cap = StrokeCap.Round)
+            }
         }
-        if (showText) Text(left.toString(), color = C.t2, fontSize = 10.sp)
+        if (showText) Text(
+            left.toString(),
+            color = C.t2,
+            fontSize = 10.sp,
+            modifier = Modifier.graphicsLayer { alpha = CopyFlash.digitAlpha(copyProgress()) },
+        )
     }
 }
 
@@ -370,9 +455,46 @@ private fun InfoRow(
     onAction: (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
+    // 可点击（otpauth 链接）那一行的缩小版反馈：620ms 铜色洗底 + 对勾淡入淡出，进度只在绘制阶段读
+    val flash = remember { Animatable(1f) }
+    var copyTick by remember { mutableIntStateOf(0) }
+    var copied by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+
+    LaunchedEffect(copyTick) {
+        if (copyTick == 0) return@LaunchedEffect
+        flash.snapTo(0f)
+        flash.animateTo(1f, tween(CopyFlash.RowMs, easing = LinearEasing))
+        delay(160)
+        copied = false
+    }
+
     Row(
         Modifier.fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .drawBehind {
+                            val wash = CopyFlash.rowWashT(flash.value)
+                            if (wash > 0.001f) drawRect(C.brass.copy(alpha = 0.12f * wash))
+                        }
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                            onClick()
+                            copied = true
+                            copyTick++
+                        }
+                        .semantics {
+                            if (copied) {
+                                liveRegion = LiveRegionMode.Polite
+                                stateDescription = "已复制"
+                            }
+                        }
+                } else {
+                    Modifier
+                }
+            )
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -387,6 +509,12 @@ private fun InfoRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
+        if (onClick != null) {
+            // 常驻占位，alpha 0 也不塌掉，避免复制时整行位移
+            Box(Modifier.graphicsLayer { alpha = CopyFlash.rowCheckAlpha(flash.value) }) {
+                Ico(R.drawable.ic_check, C.brass, 14.dp)
+            }
+        }
         if (action != null) {
             Spacer(Modifier.width(4.dp))
             Box(

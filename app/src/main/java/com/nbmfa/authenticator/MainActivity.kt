@@ -290,7 +290,6 @@ fun App() {
                     onCopy = { code ->
                         val cm = context.getSystemService(android.content.ClipboardManager::class.java)
                         cm.setPrimaryClip(android.content.ClipData.newPlainText("验证码", code))
-                        flash("已复制")
                     },
                     onDetail = { stack.add(Route.Detail(it)) },
                     onScan = { showRoot(Route.Scan) },
@@ -344,7 +343,6 @@ fun App() {
                             onCopy = { text ->
                                 val cm = context.getSystemService(android.content.ClipboardManager::class.java)
                                 cm.setPrimaryClip(android.content.ClipData.newPlainText("otpauth", text))
-                                flash("已复制")
                             },
                         )
                     }

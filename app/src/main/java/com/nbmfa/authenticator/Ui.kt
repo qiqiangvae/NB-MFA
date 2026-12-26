@@ -45,10 +45,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -103,12 +107,15 @@ fun Ico(@DrawableRes id: Int, tint: Color = C.t2, size: Dp = 18.dp) {
 /**
  * 普通卡片：静态半透明填充 + 顶部高光。
  * blur = true：真正浮在滚动内容之上时（BottomBar / Toast）用 hazeEffect 模糊身后的内容。
+ * rim / bloom 是「复制闪光」用的绘制期状态：只有取值时才读快照，不在组合体里读，所以不会触发重组。
  */
 @Composable
 fun Glass(
     modifier: Modifier = Modifier,
     radius: Dp = 24.dp,
     blur: Boolean = false,
+    rim: () -> Color = { C.hair },
+    bloom: () -> Float = { 0f },
     content: @Composable BoxScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(radius)
@@ -120,7 +127,28 @@ fun Glass(
         else -> base
             .background(C.card)
             .background(Brush.verticalGradient(listOf(C.cardRim, Color(0x00FFFFFF))))
-            .border(1.dp, C.hair, shape)
+            .drawWithCache {
+                val px = 1.dp.toPx()
+                val cr = CornerRadius(radius.toPx())
+                val full = Size(size.width, size.height)
+                val rimSize = Size(size.width - px, size.height - px)
+                val rimTopLeft = Offset(px / 2f, px / 2f)
+                // 三层同尺寸描边叠出铜色光晕，clip(shape) 已经把它裁在卡内，不需要 Modifier.blur
+                val halo = listOf(
+                    0.10f to Stroke(4.dp.toPx()),
+                    0.06f to Stroke(8.dp.toPx()),
+                    0.03f to Stroke(14.dp.toPx()),
+                )
+                onDrawBehind {
+                    val b = bloom()
+                    if (b > 0.001f) {
+                        halo.forEach { (alpha, stroke) ->
+                            drawRoundRect(C.brass.copy(alpha = alpha * b), Offset.Zero, full, cr, style = stroke)
+                        }
+                    }
+                    drawRoundRect(rim(), rimTopLeft, rimSize, cr, style = Stroke(px))
+                }
+            }
     }
     Box(m, content = content)
 }
