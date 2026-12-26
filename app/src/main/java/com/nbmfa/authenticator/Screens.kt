@@ -1035,29 +1035,25 @@ private fun LiquidIndicator(
                     val full = Size(size.width, size.height)
                     val innerCr = CornerRadius((cr.x - inset).coerceAtLeast(0f))
 
-                    // 填充：深色 3.0% 白 → 4.0%；亮色 4.5% 墨 → 5.5%（纯色，不叠径向 / 竖渐变）
-                    val fillAlpha = if (p.light) 0.045f + 0.010f * vN else fillRest + LiquidTab.FillSpeed * vN
-                    drawRoundRect(fill.copy(alpha = fillAlpha), Offset.Zero, full, cr)
-                    // 铜色叠层：深色 1.2% → 3.0%；亮色 2.0% → 3.8%
+                    // 平面选区：只用一个上亮下暗的填充，不描边——整圈描边会读成一个「矩形框」，
+                    // 这正是之前被说像「长方形背景」的原因。
+                    val topAlpha = if (p.light) 0.062f + 0.010f * vN else 0.050f + 0.010f * vN
+                    val bottomAlpha = if (p.light) 0.026f else 0.020f
+                    val shade = if (p.light) Color(0xFF1B1E25) else Color(0xFFFFFFFF)
                     drawRoundRect(
-                        p.brass.copy(alpha = brassFillRest + brassFillSpeed * vN),
+                        Brush.verticalGradient(
+                            0f to shade.copy(alpha = topAlpha),
+                            0.55f to shade.copy(alpha = bottomAlpha * 1.15f),
+                            1f to shade.copy(alpha = bottomAlpha),
+                            startY = 0f,
+                            endY = size.height,
+                        ),
                         Offset.Zero, full, cr,
                     )
-                    // 内侧 1px 边：深色上沿 13%→18% 白光向下衰到 10%；
-                    // 亮色上沿 10%→14% 墨色，向下衰到 1%（内暗边）
-                    val rimTop = rimRest + rimSpeed * vN
-                    val rim = Brush.verticalGradient(
-                        0f to fill.copy(alpha = rimTop),
-                        0.5f to fill.copy(alpha = rimTop * rimMid),
-                        1f to fill.copy(alpha = rimTop * rimEnd),
-                        startY = 0f,
-                        endY = size.height,
-                    )
-                    drawRoundRect(rim, innerTopLeft, innerSize, innerCr, style = Stroke(px))
-                    // 铜色细描：深色 16% → 26%；亮色 30% → 42%，1px
+                    // 一点点铜色提味，跟着速度变浓（很淡，不足以形成边缘）
                     drawRoundRect(
-                        p.brass.copy(alpha = edgeRest + edgeSpeed * vN),
-                        innerTopLeft, innerSize, innerCr, style = Stroke(px),
+                        p.brass.copy(alpha = (if (p.light) 0.016f else 0.010f) + 0.012f * vN),
+                        Offset.Zero, full, cr,
                     )
                 }
             }
