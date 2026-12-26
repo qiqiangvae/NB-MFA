@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NB-MFA · 底栏指示器方案对比</title>
+<style>
+  /* ============================================================
+     Token —— 与 Ui.kt / Screens.kt 对齐
+     ============================================================ */
+  :root{
+    --bg:        #090C12;
+    --t1:        #EEF0F5;
+    --t2:        #A3A9B8;
+    --t3:        #8A92A6;
+    --brass:     #D9A55A;
+    --hair:      rgba(238,240,245,0.14);   /* 0x24EEF0F5 */
+    --hair-soft: rgba(238,240,245,0.10);
+    --card:      rgba(16,21,32,0.60);      /* 0x99101520 */
+    --card-rim:  rgba(255,255,255,0.08);
+
+    /* 底栏几何（1dp = 1px） */
+    --bar-h: 58px;
+    --bar-r: 28px;
+    --bar-mx: 16px;
+    --slot-pad: 6px;
+    --ind-h: 46px;
+    --ind-r: 23px;
+  }
+
+  *{ box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html,body{ margin:0; background: var(--bg); }
+  body{
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+                 "Helvetica Neue", "Segoe UI", Roboto, sans-serif;
+    color: var(--t1);
+    -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 0 0 28px;
+  }
+
+  .page{ width: 100%; max-width: 460px; padding: 20px 16px 0; }
+
+  /* ---------- 说明区 ---------- */
+  .kicker{
+    font-size: 10.5px; letter-spacing: .12em; color: var(--t3);
+    text-transform: uppercase; margin-bottom: 10px;
+  }
+  h1{ font-size: 18px; line-height: 1.3; font-weight: 600; margin: 0 0 5px; letter-spacing: -.01em; }
+  .sub{ font-size: 12px; line-height: 1.5; color: var(--t3); margin: 0 0 14px; }
+  .sub b{ color: var(--t2); font-weight: 500; }
+
+  /* ---------- 变体选择 chips ---------- */
+  .chips{ display: flex; gap: 7px; margin-bottom: 12px; flex-wrap: wrap; }
+  .chip{
+    appearance: none; border: 1px solid var(--hair-soft); background: rgba(255,255,255,0.03);
+    color: var(--t2); font: inherit; font-size: 12px; letter-spacing: .01em;
+    padding: 7px 13px; border-radius: 999px; cursor: pointer;
+    transition: color .16s ease, border-color .16s ease, background .16s ease;
+  }
+  .chip:hover{ color: var(--t1); border-color: rgba(238,240,245,0.20); }
+  .chip[aria-pressed="true"]{
+    color: var(--brass); border-color: rgba(217,165,90,0.52);
+    background: rgba(217,165,90,0.10);
+  }
+  .chip em{ font-style: normal; opacity: .62; margin-left: 5px; font-size: 10.5px; }
+
+  /* ---------- 说明卡 ---------- */
+  .note{
+    border: 1px solid rgba(255,255,255,0.07); border-radius: 16px;
+    background: linear-gradient(180deg, rgba(255,255,255,0.045), rgba(255,255,255,0.012));
+    padding: 12px 14px 13px; margin-bottom: 14px;
+  }
+  .note-h{ display:flex; align-items: baseline; gap: 9px; margin-bottom: 7px; }
+  .note-h .tag{
+    font-size: 10px; letter-spacing: .1em; color: var(--brass); opacity: .85;
+    border: 1px solid rgba(217,165,90,0.34); border-radius: 5px; padding: 1px 5px;
+    flex: none; transform: translateY(-1px);
+  }
+  .note-h .name{ font-size: 14px; font-weight: 600; letter-spacing: -.005em; }
+  .note p{ margin: 0; font-size: 12px; line-height: 1.56; color: var(--t2); }
+  .note .nums{
+    margin-top: 9px; padding-top: 9px; border-top: 1px solid rgba(255,255,255,0.06);
+    font-size: 10.5px; line-height: 1.62; color: var(--t3); font-variant-numeric: tabular-nums;
+  }
+  .note .nums[hidden]{ display: none; }
+  .nums-toggle{
+    appearance: none; border: 0; background: none; cursor: pointer; font: inherit;
+    font-size: 10.5px; color: #6E7686; padding: 0; margin-top: 8px; letter-spacing: .02em;
+    border-bottom: 1px dashed rgba(255,255,255,0.14); padding-bottom: 1px;
+  }
+  .nums-toggle:hover{ color: var(--t2); }
+  .note .nums span{ color: var(--t2); }
+  .note .nums .k{ color: #6E7686; }
+
+  /* ---------- 预览舞台 ---------- */
+  .stage{
+    position: relative; border-radius: 22px; overflow: hidden;
+    background: #090C12;
+    border: 1px solid rgba(255,255,255,0.055);
+    box-shadow: 0 24px 60px -30px rgba(0,0,0,0.9);
+  }
+  /* 舞台里放一点内容，让模糊玻璃有东西可透 */
+  .stage-scrim{ padding: 14px 14px 0; }
+
+  .fake-card{
+    border-radius: 16px; border: 1px solid rgba(255,255,255,0.07);
+    background: linear-gradient(180deg, rgba(255,255,255,0.048), rgba(255,255,255,0.014));
+    padding: 11px 13px; margin-bottom: 9px;
+  }
+  .fake-row{ display:flex; align-items:center; justify-content:space-between; margin-bottom: 9px; }
+  .fake-row:last-child{ margin-bottom: 0; }
+  .fake-name{ font-size: 13px; color: var(--t1); letter-spacing: -.005em; }
+  .fake-code{
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 19px; letter-spacing: .1em; color: var(--t1); font-weight: 500;
+  }
+  .fake-code i{ font-style: normal; color: var(--t3); }
+  .fake-meta{ font-size: 10.5px; color: var(--t3); letter-spacing: .04em; }
+  .fake-hint{ font-size: 11px; color: var(--t3); padding: 2px 2px 12px; }
+
+  /* ---------- 底栏 ---------- */
+  .barwrap{
+    position: sticky; bottom: 0;
+    padding: 12px var(--bar-mx) 14px;
+    background: linear-gradient(180deg, rgba(9,12,18,0) 0%, rgba(9,12,18,0.72) 42%, rgba(9,12,18,0.95) 100%);
+    pointer-events: none;
+  }
+  .bar{
+    pointer-events: auto;
+    position: relative; height: var(--bar-h); border-radius: var(--bar-r);
+    background: rgba(16,21,32,0.55);
+    backdrop-filter: blur(20px) saturate(1.05);
+    -webkit-backdrop-filter: blur(20px) saturate(1.05);
+    border: 1px solid var(--hair);
+    box-shadow:
+      0 12px 32px -14px rgba(0,0,0,0.9),
+      inset 0 1px 0 0 rgba(255,255,255,0.045);
+    overflow: hidden;
+    isolation: isolate;
+  }
+
+  /* 指示器层（由 JS 驱动） */
+  .layer{ position: absolute; inset: 0; pointer-events: none; }
+  .gfx{ position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+  /* tab */
+  .tabs{ position: relative; z-index: 2; display: flex; height: 100%; }
+  .tab{
+    flex: 1 1 0; min-width: 0; appearance: none; border: 0; background: none;
+    font: inherit; color: var(--t3); cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 3px; padding: 0 6px; position: relative;
+    transition: color 180ms cubic-bezier(.2,.7,.2,1);
+  }
+  .tab .ico{ display: block; width: 18px; height: 18px; }
+  .tab .ico svg{ display: block; width: 100%; height: 100%; }
+  .tab .lbl{ font-size: 11px; line-height: 1; letter-spacing: .01em; }
+  .tab .dot{
+    position: absolute; top: 7px; width: 3px; height: 3px; border-radius: 50%;
+    background: var(--brass); opacity: 0; transform: scale(.4);
+    transition: opacity 160ms ease, transform 220ms cubic-bezier(.2,.7,.2,1);
+  }
+  .tab[aria-selected="true"]{ color: var(--t1); }
+  .tab[aria-selected="true"] .dot{ opacity: 1; transform: scale(1); }
+
+  /* ---------- 控制条 ---------- */
+  .controls{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 8px; }
+  .btn{
+    appearance: none; font: inherit; font-size: 12.5px; cursor: pointer;
+    color: var(--t1); background: rgba(255,255,255,0.045);
+    border: 1px solid var(--hair-soft); border-radius: 10px; padding: 8px 13px;
+    transition: background .15s ease, border-color .15s ease, transform .1s ease;
+  }
+  .btn:hover{ background: rgba(255,255,255,0.075); border-color: rgba(238,240,245,0.2); }
+  .btn:active{ transform: scale(.975); }
+  .check{
+    display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+    font-size: 12px; color: var(--t2); padding: 8px 2px 8px 8px; user-select: none;
+  }
+  .check input{
+    appearance: none; width: 16px; height: 16px; margin: 0; cursor: pointer;
+    border-radius: 5px; border: 1px solid rgba(238,240,245,0.24);
+    background: rgba(255,255,255,0.04); position: relative;
+    transition: background .15s ease, border-color .15s ease;
+  }
+  .check input:checked{ background: rgba(217,165,90,0.9); border-color: rgba(217,165,90,0.9); }
+  .check input:checked::after{
+    content:""; position: absolute; left: 4.5px; top: 1.5px;
+    width: 4px; height: 8px; border: solid #0A0D13; border-width: 0 1.8px 1.8px 0;
+    transform: rotate(42deg);
+  }
+  .check small{ color: var(--t3); font-size: 11px; }
+
+  .legend{
+    font-size: 10.5px; color: #636B7B; line-height: 1.7; margin-top: 6px;
+    border-top: 1px solid rgba(255,255,255,0.05); padding-top: 10px;
+  }
+  .legend b{ color: var(--t3); font-weight: 500; }
+  .legend code{
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 10.5px;
+    color: #858DA0; background: rgba(255,255,255,0.04); border-radius: 4px; padding: 1px 4px;
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="kicker">NB-MFA · Preview</div>
+  <h1>底栏选中指示器</h1>
+  <p class="sub">去掉「圆柱体」立体感，保住流动感。下方底栏可点，<b>点 tab 或按「连续切换」</b>观察动效。</p>
+
+  <!-- 变体选择 -->
+  <div class="chips" id="chips">
+    <button class="chip" data-v="a" aria-pressed="true">A · 平面选区</button>
+    <button class="chip" data-v="b" aria-pressed="false">B · 流动光带</button>
+    <button class="chip" data-v="c" aria-pressed="false">C · 液体融合</button>
+    <button class="chip" data-v="cur">现状 · 圆柱<em>对照</em></button>
+  </div>
+
+  <!-- 变体说明 -->
+  <div class="note">
+    <div class="note-h"><span class="tag" id="nTag">A</span><span class="name" id="nName">平面选区</span></div>
+    <p id="nDesc"></p>
+    <button class="nums-toggle" id="numsToggle">参数 ▾</button>
+    <div class="nums" id="nNums" hidden></div>
+  </div>
+
+  <!-- 舞台 -->
+  <div class="stage">
+    <div class="stage-scrim">
+      <div class="fake-card">
+        <div class="fake-row">
+          <span class="fake-name">GitHub</span>
+          <span class="fake-meta">@muan</span>
+        </div>
+        <div class="fake-row">
+          <span class="fake-code">482 <i>193</i></span>
+          <span class="fake-meta">18s</span>
+        </div>
+      </div>
+      <div class="fake-card">
+        <div class="fake-row">
+          <span class="fake-name">Cloudflare</span>
+          <span class="fake-meta">team</span>
+        </div>
+        <div class="fake-row">
+          <span class="fake-code">906 <i>004</i></span>
+          <span class="fake-meta">24s</span>
+        </div>
+      </div>
+      <div class="fake-hint">底栏浮在内容之上 —— 玻璃是模糊的，指示器是平的。</div>
+    </div>
+
+    <div class="barwrap">
+      <div class="bar" id="bar">
+        <canvas class="gfx" id="gfx"></canvas>
+        <div class="tabs">
+          <button class="tab" id="tab0" role="tab" aria-selected="true">
+            <span class="dot"></span>
+            <span class="ico" data-ico="shield"></span>
+            <span class="lbl">验证码</span>
+          </button>
+          <button class="tab" id="tab1" role="tab" aria-selected="false">
+            <span class="dot"></span>
+            <span class="ico" data-ico="swap"></span>
+            <span class="lbl">导入导出</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 控制 -->
+  <div class="controls">
+    <button class="btn" id="btnCycle">连续切换 ×2</button>
+    <button class="btn" id="btnRapid">快速连点 ×5</button>
+    <label class="check">
+      <input type="checkbox" id="noAnim">
+      无动画 <small>(系统关了动效时的样子)</small>
+    </label>
+  </div>
+
+  <div class="legend" id="legend"></div>
+</div>
+
+<script>
+/* ================================================================
+   NB-MFA 底栏指示器原型
+   所有运动学在 JS 里算，用 canvas 绘制 —— 因为 Compose 端同样是
+   "值 + 速度 → graphicsLayer + onDrawBehind"，这里的数值可以直接搬。
+   禁止使用：blur / 滤镜 / 渐变折射 —— 以下只用纯色填充、渐变遮罩、
+   圆角矩形、描边，全部对应 Canvas.drawRoundRect / drawPath / Brush。
+   ================================================================ */
+
+const C = {
+  t1:'#EEF0F5',
+  t2:'#A3A9B8',
+  t3:'#8A92A6',
+  brass:'#D9A55A',
+};
+
+/* ---------- 几何（与 dp 1:1） ---------- */
+const GEO = {
+  pad: 6,        // 指示器距 slot 边缘
+  h: 46,         // 指示器高度
+  r: 23,         // 静止圆角
+};
+
+/* ---------- 弹簧：近似 spring(dampingRatio=0.62, StiffnessLow) ---------- */
+/* 用解析阻尼振荡，而不是一帧一帧的 Euler —— 结果可复现，
+   Compose 端用 Animatable(spring(...)) 就等价。 */
+function springStep(t, total, zeta, freq, overshoot){
+  if (t >= total) return 1;
+  const w = 2 * Math.PI * freq;
+  const wd = w * Math.sqrt(1 - zeta * zeta);
+  const e = Math.exp(-zeta * w * t);
+  let v = 1 - e * (Math.cos(wd * t) + (zeta * w / wd) * Math.sin(wd * t));
+  return v;
+}
+
+/* 每个变体一套参数：zeta 阻尼比 / dur 落位总时长 / amp 目标过冲量 */
+const SPEC = {
+  a:  { dur: 400, zeta: 0.62, peak: 0.065 },
+  b:  { dur: 400, zeta: 0.62, peak: 0.065 },
+  c:  { dur: 460, zeta: 0.70, peak: 0.055 },
+  cur:{ dur: 400, zeta: 0.62, peak: 0.075 },
+};
+
+/* 真实阻尼正弦的解。Compose 的 spring(StiffnessLow ≈ 200, dampingRatio) 换算成
+   自然频率 ωn ≈ 15.8 rad/s。要在一段固定时长里收敛到 1，就用"时间压缩"：
+   先算解析曲线，再选一个 ω 让它刚好在第 N 个过零点附近落位。 */
+function makeTrack(spec){
+  const {dur, zeta} = spec;
+  const wd = 2 * Math.PI * 1.9;          // 阻尼振荡角频率（先定"节奏"）
+  const w  = wd / Math.sqrt(1 - zeta * zeta);
+  const N  = 401;                         // 采样点
+  const raw = [];
+  let peak = -Infinity;
+  for (let i = 0; i < N; i++){
+    const t = i / (N - 1) * (dur / 1000);
+    const e = Math.exp(-zeta * w * t);
+    const v = 1 - e * (Math.cos(wd * t) + (zeta * w / wd) * Math.sin(wd * t));
+    raw.push(v);
+    if (v > peak) peak = v;
+  }
+  // 精确命中目标过冲：v>1 段做 1 + (v-1)*k
+  const k = peak > 1 ? spec.peak / (peak - 1) : 1;
+  const scaled = raw.map(v => v <= 1 ? v : 1 + (v - 1) * k);
+
+  // 收尾：把最后一个点强制拉回 1，并让最后 25% 用一段平滑混合收敛，
+  // 而不是"啪"一下跳回去（原实现在这里会有可见的 5% 瞬移）
+  const blendFrom = Math.floor(N * 0.75);
+  const out = scaled.map((v, i) => {
+    if (i < blendFrom) return v;
+    const u = (i - blendFrom) / (N - 1 - blendFrom);   // 0..1
+    const s = u * u * (3 - 2 * u);                      // smoothstep
+    return v * (1 - s) + 1 * s;
+  });
+  out[0] = 0;
+  out[N - 1] = 1;
+  return { track: out, dur };
+}
+const TRACK = { a: makeTrack(SPEC.a), b: makeTrack(SPEC.b), c: makeTrack(SPEC.c), cur: makeTrack(SPEC.cur) };
+
+function sample(track, p){
+  if (p >= 1) return 1;
+  if (p <= 0) return 0;
+  const x = p * (track.track.length - 1);
+  const i = Math.floor(x), f = x - i;
+  const a = track.track[i], b = track.track[Math.min(i+1, track.track.length-1)];
+  return a + (b - a) * f;
+}
+/* 速度（1/ms），给 squash&stretch 和光带流动用 */
+function sampleVel(track, p){
+  const d = 0.008;
+  const p0 = Math.max(0, p - d), p1 = Math.min(1, p + d);
+  return (sample(track, p1) - sample(track, p0)) / ((p1 - p0) * track.dur);
+}
+
+/* ================================================================
+   状态
+   ================================================================ */
+const state = {
+  from: 0, to: 0,
+  t0: 0, active: false,
+  variant: 'a',
+  noAnim: false,
+  settle: 0,        // 落位扫光进度（0..1），仅 cur 用
+  lastDir: 1,
+};
+
+const bar  = document.getElementById('bar');
+const gfx  = document.getElementById('gfx');
+const tabs = [document.getElementById('tab0'), document.getElementById('tab1')];
+const ctx  = gfx.getContext('2d');
+let W = 0, H = 0, DPR = Math.min(window.devicePixelRatio || 1, 3);
+
+function resize(){
+  const r = bar.getBoundingClientRect();
+  W = r.width; H = r.height;
+  gfx.width = Math.round(W * DPR);
+  gfx.height = Math.round(H * DPR);
+  gfx.style.width = W + 'px';
+  gfx.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  draw(0);
+}
+new ResizeObserver(resize).observe(bar);
+
+/* ================================================================
+   每帧状态求解
+   ================================================================ */
+function slotW(){ return W / 2; }
+function indW(){ return slotW() - GEO.pad * 2; }
+
+function progress(){
+  if (!state.active) return 1;
+  const tr = TRACK[state.variant] || TRACK.a;
+  const p = Math.min(1, (performance.now() - state.t0) / tr.dur);
+  return p;
+}
+
+function currentSlot(){
+  if (state.noAnim || !state.active) return state.to;
+  const tr = TRACK[state.variant] || TRACK.a;
+  const p = progress();
+  const e = sample(tr, p);
+  return state.from + (state.to - state.from) * e;
+}
+
+/* ================================================================
+   绘制 —— 每个变体一个 draw 函数
+   ================================================================ */
+
+function rr(x, y, w, h, r){
+  const rad = Math.min(r, w/2, h/2);
+  ctx.beginPath();
+  // 用 arcTo 保证任意窄宽都不炸
+  const lim = Math.max(0, Math.min(rad, w/2, h/2));
+  ctx.moveTo(x + lim, y);
+  ctx.lineTo(x + w - lim, y);
+  ctx.arcTo(x + w, y, x + w, y + lim, lim);
+  ctx.lineTo(x + w, y + h - lim);
+  ctx.arcTo(x + w, y + h, x + w - lim, y + h, lim);
+  ctx.lineTo(x + lim, y + h);
+  ctx.arcTo(x, y + h, x, y + h - lim, lim);
+  ctx.lineTo(x, y + lim);
+  ctx.arcTo(x, y, x + lim, y, lim);
+  ctx.closePath();
+}
+
+/* 画一块"平的"选区：无径向光、无上下渐变，只有极淡填充 + 1px 内亮边 + 铜色细描 */
+function flatSelection(x, y, w, h, r, o){
+  // 填充：2.5% 白 + 一点铜调（纯色，不叠径向）
+  ctx.fillStyle = `rgba(255,255,255,${o.fill})`;
+  rr(x, y, w, h, r); ctx.fill();
+
+  if (o.brass > 0.001){
+    ctx.fillStyle = `rgba(217,165,90,${o.brass})`;
+    rr(x, y, w, h, r); ctx.fill();
+  }
+
+  // 内侧 1px 亮边 —— 关键的"贴面玻璃"信号，但只有上沿更亮，不绕整圈
+  if (o.rimTop > 0.001){
+    const g = ctx.createLinearGradient(x, y, x, y + h);
+    g.addColorStop(0,   `rgba(255,255,255,${o.rimTop})`);
+    g.addColorStop(0.5, `rgba(255,255,255,${o.rimTop * 0.34})`);
+    g.addColorStop(1,   `rgba(255,255,255,${o.rimTop * 0.10})`);
+    ctx.strokeStyle = g;
+    ctx.lineWidth = 1;
+    const i = 0.5;
+    rr(x + i, y + i, w - i*2, h - i*2, Math.max(0, r - i)); ctx.stroke();
+  }
+
+  // 铜色细描（选中语义色，1px，克制）
+  if (o.brassEdge > 0.001){
+    ctx.strokeStyle = `rgba(217,165,90,${o.brassEdge})`;
+    ctx.lineWidth = 1;
+    const i = 0.5;
+    rr(x + i, y + i, w - i*2, h - i*2, Math.max(0, r - i)); ctx.stroke();
+  }
+}
+
+/* 顶部 rim 光：一条沿圆角矩形的上半沿渐变描边，越靠两侧越淡 */
+function rimStroke(x, y, w, h, r, alpha, thickness){
+  if (alpha <= 0.001) return;
+  const g = ctx.createLinearGradient(x, y, x + w, y);
+  g.addColorStop(0,    'rgba(255,255,255,0)');
+  g.addColorStop(0.22, `rgba(255,255,255,${alpha * 0.72})`);
+  g.addColorStop(0.5,  `rgba(255,255,255,${alpha})`);
+  g.addColorStop(0.78, `rgba(255,255,255,${alpha * 0.72})`);
+  g.addColorStop(1,    'rgba(255,255,255,0)');
+  ctx.strokeStyle = g;
+  ctx.lineWidth = thickness;
+  ctx.beginPath();
+  // 只画上半圈（从 200° 到 340°，对应 Compose 里的 drawArc startAngle=200 sweep=140）
+  const cx = x + w/2, cy = y + h/2;
+  ctx.ellipse(cx, cy, w/2 - thickness/2, h/2 - thickness/2, 0, Math.PI * 200/180, Math.PI * 340/180);
+  ctx.stroke();
+}
+
+/* 一道短光，沿运动方向贴在前缘或后缘 */
+function edgeLight(x, y, w, h, r, side, alpha, widthPx){
+  if (alpha <= 0.001) return;
+  ctx.save();
+  rr(x, y, w, h, r); ctx.clip();
+  const gx0 = side > 0 ? x + w - widthPx : x;
+  const g = ctx.createLinearGradient(gx0, 0, gx0 + widthPx, 0);
+  if (side > 0){
+    g.addColorStop(0, 'rgba(255,255,255,0)');
+    g.addColorStop(0.72, `rgba(255,255,255,${alpha * 0.55})`);
+    g.addColorStop(1, `rgba(255,255,255,${alpha})`);
+  } else {
+    g.addColorStop(0, `rgba(255,255,255,${alpha})`);
+    g.addColorStop(0.28, `rgba(255,255,255,${alpha * 0.55})`);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+  }
+  ctx.fillStyle = g;
+  ctx.fillRect(gx0, y, widthPx, h);
+  ctx.restore();
+}
+
+/* ---------- 变体 A：平面选区 ---------- */
+function drawA(x, baseW, velN, moving){
+  const h = GEO.h, y = (H - h) / 2;
+  const r = GEO.r + 2 * velN;                 // 17→19 级别的极轻微圆角变化
+  flatSelection(x, y, baseW, h, r, {
+    fill:    0.030 + 0.010 * velN,
+    brass:   0.012 + 0.018 * velN,
+    rimTop:  0.13  + 0.05  * velN,
+    brassEdge: 0.16 + 0.10 * velN,
+  });
+}
+
+/* ---------- 变体 B：流动光带 ---------- */
+function drawB(x, baseW, velN, moving, velSign){
+  const h = GEO.h, y = (H - h) / 2;
+  const r = GEO.r + 1.5 * velN;
+  // 本体：仍然很平，但静止态必须能让"选中区"一眼可辨（无动画时的验收线）。
+  // 2.2% 白 + 只在上沿更亮的一点，绝不出现径向/竖渐变。
+  ctx.fillStyle = `rgba(255,255,255,${0.022 + 0.010 * velN})`;
+  rr(x, y, baseW, h, r); ctx.fill();
+
+  // 顶部 rim：常驻 20%，移动时随速度升到 34%
+  rimStroke(x, y, baseW, h, r, 0.20 + 0.14 * velN, 1);
+
+  // 前缘光弧：速度越高越亮越宽，方向跟运动方向一致
+  const front = moving ? velSign : 0;
+  const a = moving ? 0.14 + 0.34 * velN : 0.16;
+  const wPx = 14 + 30 * velN;
+  if (front !== 0) edgeLight(x, y, baseW, h, r, front, a, wPx);
+
+  // 静止态：前缘留一道 16% 的余温 + 一条整条铜色底线，作为"选中"的固定信号
+  if (!moving) edgeLight(x, y, baseW, h, r, state.to > state.from ? 1 : -1, 0.16, 14);
+
+  // 铜色底边：1px，静止 26% / 移动 46%
+  ctx.strokeStyle = `rgba(217,165,90,${0.26 + 0.20 * velN})`;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x + r, y + h - 0.5);
+  ctx.lineTo(x + baseW - r, y + h - 0.5);
+  ctx.stroke();
+}
+
+/* ---------- 变体 C：液体融合 ---------- */
+/* 前后两端错峰：前端先走，后端延迟 ~45ms 跟上。
+   中途拉长、两端更圆，表面全程平坦。 */
+function drawC(){
+  const h = GEO.h;
+  const y = (H - h) / 2;
+  const tr = TRACK.c;
+  const p = state.noAnim ? 1 : progress();
+
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const easeOut = t => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 2.2);
+
+  // 前端 / 后端的错峰进度
+  const dir = state.to >= state.from ? 1 : -1;
+  const pHead = easeOut(Math.min(1, p / 0.72));
+  const pTail = easeOut(Math.min(1, Math.max(0, (p - 0.11) / 0.72)));
+
+  const sw = slotW(), w = indW();
+  const startFront = state.from * sw + GEO.pad;
+  const startBack  = state.from * sw + GEO.pad + w;
+  const endFront   = state.to   * sw + GEO.pad;
+  const endBack    = state.to   * sw + GEO.pad + w;
+
+  let head, tail;
+  if (dir > 0){ head = lerp(startBack, endBack, pHead); tail = lerp(startFront, endFront, pTail); }
+  else        { head = lerp(startFront, endFront, pHead); tail = lerp(startBack, endBack, pTail); }
+
+  let x = Math.min(head, tail);
+  let bw = Math.max(Math.abs(head - tail), w);
+  // 拉长峰值约 1.12×，但不超过 slot 边界
+  bw = Math.min(bw, sw - GEO.pad * 2 + 6);
+  if (dir > 0) x = Math.min(x, endFront);
+  else x = Math.max(x, endFront);
+
+  // 拉伸量 → 圆角更圆 + 高度略压（<2%）
+  const stretch = bw / w;
+  const k = Math.max(0, stretch - 1);
+  const r = GEO.r + 4 * (k / 0.12);
+  const hh = h * (1 - 0.09 * (k / 0.12));
+  const yy = (H - hh) / 2;
+
+  flatSelection(x, yy, bw, hh, Math.min(r, hh/2), {
+    fill: 0.036,
+    brass: 0.014,
+    rimTop: 0.15,
+    brassEdge: 0.15,
+  });
+
+  // 拉长时两端各一盏极淡的"水面高光"，宽度随拉伸变大 → 读成体积而不是光斑
+  if (k > 0.004){
+    ctx.save();
+    rr(x, yy, bw, hh, Math.min(r, hh/2)); ctx.clip();
+    const a = 0.10 * (k / 0.12);
+    const gL = ctx.createLinearGradient(x, 0, x + 26, 0);
+    gL.addColorStop(0, `rgba(255,255,255,${a})`);
+    gL.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gL; ctx.fillRect(x, yy, 26, hh);
+    const gR = ctx.createLinearGradient(x + bw - 26, 0, x + bw, 0);
+    gR.addColorStop(0, 'rgba(255,255,255,0)');
+    gR.addColorStop(1, `rgba(255,255,255,${a})`);
+    ctx.fillStyle = gR; ctx.fillRect(x + bw - 26, yy, 26, hh);
+    ctx.restore();
+  }
+}
+
+/* ---------- 现状：圆柱（对照用，故意保留问题） ---------- */
+function drawCur(x, baseW, velN){
+  const h = 42, y = (H - h) / 2 + 1;
+  const r = 17 + 4 * velN;
+
+  // A 折射底：上亮下暗的竖渐变 —— 这正是"圆柱"的来源
+  const base = ctx.createLinearGradient(0, y, 0, y + h);
+  base.addColorStop(0, 'rgba(255,255,255,0.086)');
+  base.addColorStop(0.45, 'rgba(255,255,255,0.039)');
+  base.addColorStop(1, 'rgba(255,255,255,0.020)');
+  ctx.fillStyle = base; rr(x, y, baseW, h, r); ctx.fill();
+
+  // 速度偏铜
+  ctx.fillStyle = `rgba(217,165,90,${0.15 * velN})`;
+  rr(x, y, baseW, h, r); ctx.fill();
+
+  // B 内压边
+  const inner = ctx.createLinearGradient(0, y, 0, y + h);
+  inner.addColorStop(0, 'rgba(0,0,0,0)');
+  inner.addColorStop(1, 'rgba(0,0,0,0.10)');
+  ctx.strokeStyle = inner; ctx.lineWidth = 1;
+  rr(x + .5, y + .5, baseW - 1, h - 1, r); ctx.stroke();
+
+  // C 上半圈高光弧
+  rimStroke(x, y, baseW, h, r, 0.40, 1);
+
+  // D 左侧径向微光 —— 圆柱的高光柱
+  ctx.save();
+  rr(x, y, baseW, h, r); ctx.clip();
+  const rad = ctx.createRadialGradient(
+    x + baseW * 0.17, y + h * 0.42, 0,
+    x + baseW * 0.17, y + h * 0.42, baseW * 0.62
+  );
+  rad.addColorStop(0, 'rgba(255,255,255,0.133)');
+  rad.addColorStop(0.45, 'rgba(255,255,255,0.047)');
+  rad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = rad; ctx.fillRect(x, y, baseW, h);
+  ctx.restore();
+
+  // 落位扫光
+  const s = state.settle;
+  if (s > 0.001 && s < 0.999){
+    const sweepW = 28;
+    const sx = x + baseW * s - sweepW/2;
+    ctx.save();
+    rr(x, y, baseW, h, r); ctx.clip();
+    const g = ctx.createLinearGradient(sx, 0, sx + sweepW, 0);
+    g.addColorStop(0, 'rgba(255,255,255,0)');
+    g.addColorStop(0.5, 'rgba(255,255,255,0.25)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g; ctx.fillRect(sx, y, sweepW, h);
+    ctx.restore();
+  }
+}
+
+/* ---------- 主绘制 ---------- */
+function draw(ts){
+  const sw = slotW(), w = indW();
+  ctx.clearRect(0, 0, W, H);
+
+  const slot = currentSlot();
+  const moving = state.active && !state.noAnim;
+  const tr = TRACK[state.variant] || TRACK.a;
+  const p = moving ? progress() : 1;
+  const vel = moving ? sampleVel(tr, p) : 0;
+  const velN = Math.min(1, Math.abs(vel) / 0.0075);       // 归一化速度 0..1
+  const velSign = vel >= 0 ? 1 : -1;
+
+  const x = slot * sw + GEO.pad;
+  const baseW = w;
+
+  if (state.variant === 'a') drawA(x, baseW, velN, moving);
+  else if (state.variant === 'b') drawB(x, baseW, velN, moving, velSign);
+  else if (state.variant === 'c') drawC();
+  else drawCur(x, baseW, velN);
+}
+
+/* ---------- 循环 ---------- */
+let raf = 0;
+function tick(){
+  const moving = state.active && !state.noAnim;
+  if (moving){
+    const tr = TRACK[state.variant] || TRACK.a;
+    const p = progress();
+    if (p >= 1){
+      state.active = false;
+      state.from = state.to;
+      syncTabs();
+    }
+    // 现状变体的落位扫光
+    if (state.variant === 'cur'){
+      state.settle = Math.min(1, p * 1.6);
+    }
+  } else if (state.variant === 'cur' && state.settle < 1){
+    state.settle = 1;
+  }
+  draw();
+  raf = requestAnimationFrame(tick);
+}
+raf = requestAnimationFrame(tick);
+
+/* ================================================================
+   交互
+   ================================================================ */
+function syncTabs(){
+  tabs.forEach((el, i) => el.setAttribute('aria-selected', String(i === state.to)));
+}
+
+function go(idx){
+  if (idx === state.to) return;
+  state.from = currentSlot();
+  state.to = idx;
+  state.lastDir = idx > state.from ? 1 : -1;
+  if (state.noAnim){
+    state.active = false;
+    state.from = idx;
+    state.settle = 1;
+  } else {
+    state.t0 = performance.now();
+    state.active = true;
+    state.settle = 0;
+  }
+  syncTabs();
+}
+
+tabs.forEach((el, i) => el.addEventListener('click', () => go(i)));
+
+document.getElementById('btnCycle').addEventListener('click', () => {
+  if (state.busy) return;
+  state.busy = true;
+  const a = 1 - state.to;
+  const b = state.to;
+  go(a);
+  setTimeout(() => { go(b); state.busy = false; }, 520);
+});
+
+document.getElementById('btnRapid').addEventListener('click', () => {
+  if (state.busy) return;
+  state.busy = true;
+  let n = 0;
+  const step = () => {
+    go(1 - state.to);
+    n++;
+    if (n < 5) setTimeout(step, 170);
+    else setTimeout(() => { state.busy = false; }, 400);
+  };
+  step();
+});
+
+document.getElementById('noAnim').addEventListener('change', e => {
+  state.noAnim = e.target.checked;
+  if (state.noAnim){
+    state.active = false;
+    state.from = state.to;
+    state.settle = 1;
+  }
+  draw();
+});
+
+/* ================================================================
+   变体说明
+   ================================================================ */
+const COPY = {
+  a: {
+    tag:'A', name:'平面选区',
+    desc:'就是一块"被选中的区域"。没有径向光、没有上下渐变、没有高光弧 —— 只有 3% 白填充 + 一道只在上沿亮的内侧 1px 亮边 + 1px 铜色细描。切换靠位移，速度只带来 2px 级的圆角变化，不发生任何"体积"变化。',
+    nums:[
+      ['填充', '白 3.0% → 3.0+1.0% (随速度)'],
+      ['铜色叠层', '1.2% → 3.0%'],
+      ['内亮边', '上沿 13% → 18%，向下衰减到 10%'],
+      ['铜描边', '16% → 26%，1px'],
+      ['位移', 'spring ζ=0.62 · ≈400ms · 过冲 6.5%'],
+      ['形变', '圆角 23 → 25px（无 squash）'],
+    ],
+  },
+  b: {
+    tag:'B', name:'流动光带',
+    desc:'本体几乎不存在：2.2% 白，只是一层能看见边界的雾。选中感主要来自一条沿边缘走的光 —— 顶部 rim 常驻，前缘一道短光随速度变亮变宽，静止后留 16% 余温 + 一条铜色底线。切换读起来是"光扫过去"而不是"块挪过去"，所以不可能读成立体部件。',
+    nums:[
+      ['本体填充', '白 2.2% → 3.2%'],
+      ['顶部 rim', '20% → 34%（1px 上半圈）'],
+      ['前缘光', '14% → 48%，宽 14 → 44px'],
+      ['静止前缘', '16%，宽 14px'],
+      ['铜底线', '26% → 46%'],
+      ['位移', 'spring ζ=0.62 · ≈400ms · 过冲 6.5%'],
+    ],
+  },
+  c: {
+    tag:'C', name:'液体融合',
+    desc:'一块被推着走的平面。切换瞬间前后两端错峰启动（前端先走，后端慢约 50ms），中途最长拉到 1.12×、高度压 1% 以内、圆角同步变圆 —— 看起来像连续的一滴液体在隧道里滑。表面全程平坦，拉伸时只加两端各一盏随宽度变化的柔光，所以拉长读成"变长"而不是"变粗"。',
+    nums:[
+      ['错峰', '前端 p/0.72，后端 (p−0.11)/0.72'],
+      ['拉长峰值', '1.12×，硬上限 = slot 宽 + 6px'],
+      ['高度压缩', '0（拉长不压高，避免鼓包感）'],
+      ['圆角', '23 → 27px（随拉长）'],
+      ['填充 / 亮边', '白 3.6% / 上沿 15%'],
+      ['位移', 'spring ζ=0.70 · ≈460ms · 过冲 5.5%'],
+    ],
+  },
+  cur: {
+    tag:'—', name:'现状 · 圆柱（对照）',
+    desc:'当前实现。竖渐变 + 内侧暗压边 + 上半圈高光弧 + 左侧径向微光，四层叠起来在 3D 上读作一根"圆柱/胶囊"。这就是要修掉的问题，放在这里做对照。',
+    nums:[
+      ['底纱', '竖渐变 白 8.6% → 3.9% → 2.0%'],
+      ['内压边', '黑 0 → 10%'],
+      ['高光弧', '白 40%，200°–340°'],
+      ['径向微光', '白 13.3%，圆心 (17%, 42%)，半径 62% 宽'],
+      ['位移', 'spring ζ=0.62 · StiffnessLow · 过冲 7.5%'],
+      ['拉伸', '1.10× / 压高 2.4% / 圆角 17→21'],
+    ],
+  },
+};
+
+const ICON = {
+  shield:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 5.4 5.9v5.3c0 4.2 2.7 7.6 6.6 9.6 3.9-2 6.6-5.4 6.6-9.6V5.9L12 3.2Z"/><path d="m9.2 11.9 2 2 3.6-3.9"/></svg>',
+  swap:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 8.6h13"/><path d="m14.4 5.5 3.1 3.1-3.1 3.1"/><path d="M19.5 15.4h-13"/><path d="m9.6 12.3-3.1 3.1 3.1 3.1"/></svg>',
+};
+document.querySelectorAll('.ico').forEach(el => {
+  el.innerHTML = ICON[el.dataset.ico] || '';
+});
+
+const nTag  = document.getElementById('nTag');
+const nName = document.getElementById('nName');
+const nDesc = document.getElementById('nDesc');
+const nNums = document.getElementById('nNums');
+const legend = document.getElementById('legend');
+
+const LEGEND = {
+  a:'Compose 复刻难度 <b>低</b>。<code>Animatable(spring(dampingRatio=.62f, stiffness=StiffnessLow))</code> 驱动 <code>graphicsLayer.translationX</code>，本体用 <code>drawRoundRect</code> 两层填充 + <code>drawRoundRect(style=Stroke(1.dp))</code>。亮边渐变换成 <code>Brush.verticalGradient</code>（Compose 支持）。全程零模糊。',
+  b:'难度 <b>低-中</b>。rim 用 <code>drawArc(startAngle=200f, sweepAngle=140f, style=Stroke)</code>；前缘光用 <code>Brush.horizontalGradient</code> 的 <code>startX/endX</code> 随速度偏移，再加 <code>clipPath</code> 裁到圆角内。速度从 <code>slot.velocity</code> 直接读，不额外起动画。',
+  c:'难度 <b>中</b>。需要两条错峰轨：<code>Animatable</code> 各跑一个 <code>spring</code>，后端 <code>delay(50)</code> 或用两段 <code>tween</code>；几何用 <code>Path</code> 拼一个 <code>RoundRect</code>（<code>Path.addRoundRect</code>），x/width/圆角由两条轨求解。仍是纯 drawPath，不涉及模糊。',
+  cur:'对照用。径向光在 Compose 里是 <code>drawRect(Brush.radialGradient(...))</code>，本身不难，但正是它在 3D 上读出了圆柱。',
+};
+
+function applyCopy(v){
+  const c = COPY[v];
+  nTag.textContent = c.tag;
+  nName.textContent = c.name;
+  nDesc.textContent = c.desc;
+  nNums.innerHTML = c.nums.map(([k, val]) =>
+    `<div><span class="k">${k}</span> · <span>${val}</span></div>`).join('');
+  legend.innerHTML = LEGEND[v];
+}
+
+document.querySelectorAll('.chip').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', 'false'));
+    btn.setAttribute('aria-pressed', 'true');
+    state.variant = btn.dataset.v;
+    state.active = false;
+    state.from = state.to;
+    state.settle = 1;
+    applyCopy(state.variant);
+    state.noAnim = document.getElementById('noAnim').checked;
+    if (state.variant === 'cur' && !state.noAnim){
+      // 让对照变体演示一次落位扫光
+    }
+    draw();
+  });
+});
+
+/* ---------- 键盘 ---------- */
+document.addEventListener('keydown', e => {
+  if (e.key === '1') document.querySelector('.chip[data-v="a"]').click();
+  if (e.key === '2') document.querySelector('.chip[data-v="b"]').click();
+  if (e.key === '3') document.querySelector('.chip[data-v="c"]').click();
+  if (e.key === '4') document.querySelector('.chip[data-v="cur"]').click();
+  if (e.key === 'ArrowLeft') go(0);
+  if (e.key === 'ArrowRight') go(1);
+});
+
+const numsToggle = document.getElementById('numsToggle');
+numsToggle.addEventListener('click', () => {
+  const n = document.getElementById('nNums');
+  const open = n.hidden;
+  n.hidden = !open;
+  numsToggle.textContent = open ? '参数 ▴' : '参数 ▾';
+});
+
+/* ---------- 启动 ---------- */
+applyCopy('a');
+resize();
+syncTabs();
+</script>
+</body>
+</html>
