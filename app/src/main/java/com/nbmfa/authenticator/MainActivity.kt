@@ -97,31 +97,26 @@ class MainActivity : FragmentActivity() {
             // 只在明暗真的变了时重设系统栏，不要每次重组都调
             LaunchedEffect(isLight) { applyEdgeToEdge(!isLight) }
 
-            val animated = ValueAnimator.areAnimatorsEnabled()
-            Crossfade(
-                targetState = isLight,
-                animationSpec = if (animated) tween(320, easing = FastOutSlowInEasing) else snap(),
-                label = "theme",
-            ) { light ->
-                val p = if (light) LightPalette else DarkPalette
-                CompositionLocalProvider(
-                    LocalPalette provides p,
-                    // 没有 MaterialTheme 时 LocalIndication 的 ripple 是黑色，暗色面上按下毫无反馈
-                    LocalIndication provides ripple(color = p.ripple),
-                ) {
-                    App(
-                        themeMode = themeMode,
-                        onToggleTheme = {
-                            val next = when (themeMode) {
-                                ThemeMode.System -> ThemeMode.Light
-                                ThemeMode.Light -> ThemeMode.Dark
-                                ThemeMode.Dark -> ThemeMode.System
-                            }
-                            Prefs.setThemeMode(this, next)
-                            themeMode = next
-                        },
-                    )
-                }
+            // 逐色插值，不重建子树：Crossfade 会丢掉 App() 的 remember（解锁状态 / 账户 / 路由栈），
+            // 之前每切一次主题就要重新解锁一次就是这个原因。
+            val p = animatedPalette(if (isLight) LightPalette else DarkPalette)
+            CompositionLocalProvider(
+                LocalPalette provides p,
+                // 没有 MaterialTheme 时 LocalIndication 的 ripple 是黑色，暗色面上按下毫无反馈
+                LocalIndication provides ripple(color = p.ripple),
+            ) {
+                App(
+                    themeMode = themeMode,
+                    onToggleTheme = {
+                        val next = when (themeMode) {
+                            ThemeMode.System -> ThemeMode.Light
+                            ThemeMode.Light -> ThemeMode.Dark
+                            ThemeMode.Dark -> ThemeMode.System
+                        }
+                        Prefs.setThemeMode(this, next)
+                        themeMode = next
+                    },
+                )
             }
         }
     }

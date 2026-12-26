@@ -1,5 +1,8 @@
 package com.nbmfa.authenticator
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
@@ -76,3 +79,34 @@ val LocalPalette = staticCompositionLocalOf { DarkPalette }
 
 @Composable
 fun palette(): Palette = LocalPalette.current
+/**
+ * 明暗切换的过渡：逐 token 做颜色插值，而不是用 Crossfade 把整棵树重建。
+ * Crossfade 会丢弃 App() 里的 remember（解锁状态、账户、路由栈），导致每次切主题都要重新解锁一次。
+ * 统一同一个 spec、同时起跑，避免「半深半浅」的错峰脏状态。
+ */
+@Composable
+fun animatedPalette(target: Palette): Palette {
+    val spec = tween<Color>(durationMillis = 300, easing = FastOutSlowInEasing)
+    return Palette(
+        light = target.light,
+        bg = animColor(target.bg, spec),
+        card = animColor(target.card, spec),
+        cardRim = animColor(target.cardRim, spec),
+        t1 = animColor(target.t1, spec),
+        t2 = animColor(target.t2, spec),
+        t3 = animColor(target.t3, spec),
+        brass = animColor(target.brass, spec),
+        hair = animColor(target.hair, spec),
+        danger = animColor(target.danger, spec),
+        ink = animColor(target.ink, spec),
+        btn = animColor(target.btn, spec),
+        field = animColor(target.field, spec),
+        menu = animColor(target.menu, spec),
+        fallback = animColor(target.fallback, spec),
+        ripple = animColor(target.ripple, spec),
+    )
+}
+
+@Composable
+private fun animColor(target: Color, spec: androidx.compose.animation.core.FiniteAnimationSpec<Color>): Color =
+    animateColorAsState(target, spec, label = "palette").value
