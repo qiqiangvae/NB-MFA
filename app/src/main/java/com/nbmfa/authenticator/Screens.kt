@@ -1001,7 +1001,8 @@ private fun LiquidIndicator(
     Box(
         Modifier
             .clearAndSetSemantics {}
-            .padding(top = 8.dp)
+            // 58dp 底栏里垂直居中：6 + 46 + 6
+            .padding(vertical = LiquidTab.Pad)
             .width(baseW)
             .height(LiquidTab.Height)
             .graphicsLayer {
@@ -1075,7 +1076,13 @@ private fun TabItem(label: String, icon: Int, active: Boolean, modifier: Modifie
     Column(
         modifier
             .padding(horizontal = 6.dp)
-            .clickable {
+            // 底栏不要 Material 状态层：点击后 tab 会获得焦点，focus layer 会一直留着，
+            // 且因为没有 clip 会画成横跨整个 tab 单元的直角矩形——那才是「明显长方形背景」。
+            // 选中态由指示器 + 触感表达，不需要 ripple。
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) {
                 haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                 onClick()
             }
