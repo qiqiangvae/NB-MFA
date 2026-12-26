@@ -23,16 +23,19 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,6 +63,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -300,6 +304,79 @@ fun Field(
                 modifier = Modifier.padding(start = 4.dp, top = 6.dp),
             )
         }
+    }
+}
+
+/**
+ * 多行文本框：和 Field 同一套外框语言，但不做实时校验，超出高度时内部滚动。
+ */
+@Composable
+fun TextArea(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    placeholder: String = "",
+    minHeight: Dp = 168.dp,
+    maxHeight: Dp = 260.dp,
+    labelAction: (@Composable () -> Unit)? = null,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val borderColor by animateColorAsState(
+        if (focused) C.brass.copy(alpha = 0.55f) else C.hair,
+        animationSpec = tween(150),
+        label = "textAreaBorder",
+    )
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, color = C.t3, fontSize = 12.sp)
+            if (labelAction != null) {
+                Spacer(Modifier.weight(1f))
+                labelAction()
+            }
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onChange,
+            textStyle = TextStyle(
+                color = C.t1,
+                fontSize = 13.sp,
+                lineHeight = 20.sp,
+                fontFamily = Mono,
+            ),
+            cursorBrush = SolidColor(C.brass),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Text,
+                capitalization = KeyboardCapitalization.None,
+                autoCorrectEnabled = false,
+                imeAction = ImeAction.Default,
+            ),
+            interactionSource = interaction,
+            modifier = Modifier.fillMaxWidth()
+                .heightIn(min = minHeight, max = maxHeight)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0x14FFFFFF))
+                .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                .padding(14.dp)
+                .verticalScroll(rememberScrollState()),
+            decorationBox = { inner ->
+                Box(Modifier.fillMaxWidth()) {
+                    if (value.isEmpty()) {
+                        Text(
+                            placeholder,
+                            color = C.t3,
+                            fontSize = 13.sp,
+                            lineHeight = 20.sp,
+                            fontFamily = Mono,
+                        )
+                    }
+                    inner()
+                }
+            },
+        )
     }
 }
 

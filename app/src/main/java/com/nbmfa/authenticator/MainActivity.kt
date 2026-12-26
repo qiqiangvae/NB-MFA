@@ -2,7 +2,9 @@ package com.nbmfa.authenticator
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -47,6 +49,7 @@ import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import java.net.URISyntaxException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,6 +73,7 @@ sealed interface Route {
     data object Io : Route
     data class Detail(val id: String) : Route
     data object Manual : Route
+    data object PasteImport : Route
     data class Password(val exporting: Boolean, val text: String?) : Route
     data class ExportQr(val index: Int) : Route
 }
@@ -197,6 +201,74 @@ fun App() {
         }
     }
 
+    /** 密钥进系统剪贴板：API 33+ 打上敏感标记，避免被输入法的剪贴板历史留存。 */
+    fun copySecret(label: String, body: String): Boolean = try {
+        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+        val clip = android.content.ClipData.newPlainText(label, body)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        cm.setPrimaryClip(clip)
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    fun copyAllLinks() {
+        if (accounts.isEmpty()) {
+            flash("还没有账户可以导出")
+            return
+        }
+        val body = accounts.joinToString("\n") { toUri(it) }
+        flash(if (copySecret("otpauth", body)) "已复制 ${accounts.size} 条链接" else "复制失败")
+    }
+
+    fun importPasted(raw: String) {
+        val t = raw.trim()
+        if (t.isEmpty()) {
+            flash("没有可导入的内容")
+            return
+        }
+        try {
+            when {
+                // 加密备份要先问密码，明文备份直接进账户
+                isBackup(t) -> {
+                    val list = try {
+                        readBackup(t, null)
+                    } catch (e: Exception) {
+                        if (e.message == PASSWORD_REQUIRED) stack.add(Route.Password(exporting = false, text = t))
+                        else flash(e.message ?: "无法读取备份")
+                        return
+                    }
+                    if (addAccounts(list) > 0) showRoot(Route.Home)
+                }
+
+                t.startsWith("otpauth-migration://") ->
+                    if (addAccounts(parseMigration(t)) > 0) showRoot(Route.Home)
+
+                t.contains("otpauth://") ->
+                    if (addAccounts(parseText(t)) > 0) showRoot(Route.Home)
+
+                t.startsWith("{") || t.startsWith("[") ->
+                    if (addAccounts(parseText(t)) > 0) showRoot(Route.Home)
+
+                t.lineSequence().first().lowercase().contains("secret") ->
+                    if (addAccounts(parseText(t)) > 0) showRoot(Route.Home)
+
+                else -> throw IllegalArgumentException("无法识别粘贴的内容")
+            }
+        } catch (e: Exception) {
+            flash(
+                when (e) {
+                    is org.json.JSONException, is URISyntaxException -> "无法识别粘贴的内容"
+                    else -> e.message ?: "无法识别粘贴的内容"
+                }
+            )
+        }
+    }
+
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             try {
@@ -313,6 +385,9 @@ fun App() {
                     onAlbumImport = {
                         pickAlbum.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
+                    onCopyText = { copyAllLinks() },
+                    onPasteImport = { stack.add(Route.PasteImport) },
+                    onMessage = { flash(it) },
                 )
 
                 is Route.Detail -> {
@@ -363,6 +438,12 @@ fun App() {
                             flash(e.message ?: "密钥格式不对")
                         }
                     },
+                )
+
+                Route.PasteImport -> PasteImportScreen(
+                    onBack = { back() },
+                    onImport = { importPasted(it) },
+                    onMessage = { flash(it) },
                 )
 
                 is Route.Password -> {

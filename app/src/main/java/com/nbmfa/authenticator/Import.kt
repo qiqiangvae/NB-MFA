@@ -143,7 +143,7 @@ fun parseText(text: String): List<Account> {
     val rows = lines.map { it.split(',').map { c -> c.trim().trim('"') } }
     val head = rows.first().map { it.lowercase() }
     val si = head.indexOf("secret")
-    if (si < 0) throw IllegalArgumentException("文件里没有找到密钥")
+    if (si < 0) throw IllegalArgumentException("没有找到密钥")
     fun col(vararg names: String) = head.indexOfFirst { it in names }
     val ii = col("issuer", "service")
     val ai = col("account", "label", "email", "username")

@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -67,6 +68,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -590,7 +592,7 @@ fun PasswordScreen(
     Column(Modifier.fillMaxSize()) {
         PageHeader(
             if (exporting) "加密备份" else "输入备份密码",
-            if (exporting) "用 AES-256-GCM 加密，忘记密码无法找回" else "这个备份文件设置了密码",
+            if (exporting) "用 AES-256-GCM 加密，忘记密码无法找回" else "这个备份设置了密码",
             onBack = onBack,
         )
         Column(
@@ -716,8 +718,48 @@ fun IoScreen(
     onQrExport: () -> Unit,
     onPickFile: () -> Unit,
     onAlbumImport: () -> Unit,
+    onCopyText: () -> Unit,
+    onPasteImport: () -> Unit,
+    onMessage: (String) -> Unit,
 ) {
     val haze = LocalHaze.current
+    val haptic = LocalHapticFeedback.current
+    var confirmCopy by remember { mutableStateOf(false) }
+
+    if (confirmCopy) {
+        AlertDialog(
+            onDismissRequest = { confirmCopy = false },
+            title = { Text("复制到剪贴板？", color = C.t1, fontSize = 17.sp, fontWeight = FontWeight.Medium) },
+            text = {
+                Text(
+                    "会把 ${accounts.size} 个账户的 otpauth:// 链接复制到剪贴板，每行一条。\n\n剪贴板内容其他应用也能读取，用完请复制其他文本覆盖掉。",
+                    color = C.t2,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmCopy = false
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onCopyText()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = C.brass),
+                ) { Text("复制") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmCopy = false },
+                    colors = ButtonDefaults.textButtonColors(contentColor = C.t2),
+                ) { Text("取消") }
+            },
+            containerColor = Color(0xFF161B26),
+            titleContentColor = C.t1,
+            textContentColor = C.t2,
+        )
+    }
+
     Column(Modifier.fillMaxSize()) {
         PageHeader("导入导出", "${accounts.size} 个账户")
         Column(
@@ -733,13 +775,20 @@ fun IoScreen(
                 Column(Modifier.padding(8.dp)) {
                     RowItem(R.drawable.ic_lock, "加密备份", "设置密码，文件为 .json", badge = "推荐", onClick = onEncryptedExport)
                     RowItem(R.drawable.ic_file_code, "明文 JSON", "不设密码，任何人都能读取", onClick = onPlainExport)
-                    RowItem(R.drawable.ic_file_text, "文本", "每行一条 otpauth:// 链接", onClick = onTextExport)
+                    RowItem(R.drawable.ic_file_text, "文本", "存成 .txt 文件，每行一条链接", onClick = onTextExport)
+                    RowItem(
+                        R.drawable.ic_link,
+                        "复制文本",
+                        "otpauth:// 链接直接进剪贴板",
+                        onClick = { if (accounts.isEmpty()) onMessage("还没有账户可以导出") else confirmCopy = true },
+                    )
                     RowItem(R.drawable.ic_qr, "二维码", "逐条显示，供其他验证器扫描", onClick = onQrExport)
                 }
             }
             Text("导入", color = C.t2, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
             Glass(Modifier.fillMaxWidth(), radius = 24.dp) {
                 Column(Modifier.padding(8.dp)) {
+                    RowItem(R.drawable.ic_keyboard, "粘贴文本", "从剪贴板粘贴链接或备份 JSON", onClick = onPasteImport)
                     RowItem(R.drawable.ic_upload, "选择文件", "JSON、CSV、TXT", onClick = onPickFile)
                     RowItem(R.drawable.ic_image, "从相册识别二维码", "截图或照片里的二维码", onClick = onAlbumImport)
                 }
@@ -750,7 +799,67 @@ fun IoScreen(
             ) {
                 Ico(R.drawable.ic_lock, C.t3, 16.dp)
                 Spacer(Modifier.width(8.dp))
-                Text("导出文件包含全部密钥，请妥善保管", color = C.t3, fontSize = 13.sp)
+                Text("导出内容包含全部密钥，请妥善保管", color = C.t3, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+@Composable
+fun PasteImportScreen(onBack: () -> Unit, onImport: (String) -> Unit, onMessage: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
+    Column(Modifier.fillMaxSize()) {
+        PageHeader("粘贴文本", "otpauth 链接、迁移链接或备份 JSON", onBack = onBack)
+        Column(
+            Modifier.fillMaxSize()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 40.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Glass(Modifier.fillMaxWidth(), radius = 24.dp) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TextArea(
+                        "内容",
+                        text,
+                        { text = it },
+                        placeholder = "otpauth://totp/GitHub:you@example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub",
+                        labelAction = {
+                            if (text.isNotEmpty()) {
+                                Text(
+                                    "清空",
+                                    color = C.brass,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { text = "" }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        },
+                    )
+                    // 48dp 的粘贴行，样式取扫码页 ScanAction 的 token
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0x14FFFFFF))
+                            .border(1.dp, C.hair, RoundedCornerShape(14.dp))
+                            .clickable {
+                                val clip = clipboard.getText()?.text?.trim().orEmpty()
+                                if (clip.isEmpty()) onMessage("剪贴板里没有内容") else text = clip
+                            }
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Ico(R.drawable.ic_link, C.t2)
+                        Spacer(Modifier.width(12.dp))
+                        Text("从剪贴板粘贴", color = C.t1, fontSize = 14.sp)
+                    }
+                    PrimaryButton("导入", onClick = { onImport(text) }, enabled = text.isNotBlank())
+                }
             }
         }
     }
