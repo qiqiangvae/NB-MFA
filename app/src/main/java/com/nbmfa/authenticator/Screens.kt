@@ -72,7 +72,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -880,20 +879,31 @@ fun PasteImportScreen(onBack: () -> Unit, onImport: (String) -> Unit, onMessage:
 
 enum class Tab { Codes, Io }
 
-/** 「液态玻璃」选中滑块的尺寸 / 手感常量。 */
+/**
+ * 底栏选中指示器常量。数值取自 prototype/liquid-tab.html 的 A 变体（平面选区）：
+ * 只有位移 + 2px 级圆角变化，没有径向光 / 体积渐变 / 高光弧 / 扫光。
+ */
 private object LiquidTab {
     val Pad = 6.dp
-    val Height = 42.dp
-    val RadiusRest = 17.dp
-    val RadiusMoving = 21.dp
-    const val StretchMax = 0.10f
-    const val SquashCoef = 0.24f
-    const val VelNorm = 12f
-    const val SweepMs = 520
-    val SweepWidth = 28.dp
+    val Height = 46.dp
+    /** 静止圆角 23dp，最快时 25dp（原型 GEO.r + 2 * velN）。 */
+    val RadiusRest = 23.dp
+    val RadiusMoving = 25.dp
+    /** 原型 velN = min(1, |vel| / 0.0075)，vel 单位是「每毫秒走过的 slot 数」。 */
+    const val VelNorm = 0.0075f
     const val EnterDelayMs = 140
     const val EnterMs = 180
     const val LeaveMs = 140
+
+    // 平面选区的四层静态值（静止 → 全速）
+    const val FillRest = 0.030f
+    const val FillSpeed = 0.010f
+    const val BrassRest = 0.012f
+    const val BrassSpeed = 0.018f
+    const val RimRest = 0.13f
+    const val RimSpeed = 0.05f
+    const val EdgeRest = 0.16f
+    const val EdgeSpeed = 0.10f
 
     /** 落位会有一点过冲（dampingRatio < 1），但不会来回弹。 */
     val SlideSpec = spring<Float>(dampingRatio = 0.62f, stiffness = Spring.StiffnessLow, visibilityThreshold = 0.001f)
@@ -902,15 +912,10 @@ private object LiquidTab {
 @Composable
 fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
     val slot = remember { Animatable(current.ordinal.toFloat()) }
-    val sweep = remember { Animatable(0f) }
     // 系统关闭动画时只换 spec，位置仍然算准，只是不播
     val animated = ValueAnimator.areAnimatorsEnabled()
     LaunchedEffect(current) {
-        launch { slot.animateTo(current.ordinal.toFloat(), if (animated) LiquidTab.SlideSpec else snap()) }
-        launch {
-            sweep.snapTo(if (animated) 0f else 1f)
-            sweep.animateTo(1f, if (animated) tween(LiquidTab.SweepMs, easing = FastOutSlowInEasing) else snap())
-        }
+        slot.animateTo(current.ordinal.toFloat(), if (animated) LiquidTab.SlideSpec else snap())
     }
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Glass(Modifier.fillMaxWidth(), radius = 28.dp, blur = true) {
@@ -919,7 +924,7 @@ fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
                 val baseW = slotW - LiquidTab.Pad * 2
                 // 指示器画在 tab 内容下面；纯装饰，不进语义树
                 Box(Modifier.fillMaxSize()) {
-                    LiquidIndicator(slot, sweep, slotW, baseW)
+                    LiquidIndicator(slot, slotW, baseW)
                     Row(Modifier.fillMaxWidth().height(58.dp), verticalAlignment = Alignment.CenterVertically) {
                         TabItem("验证码", R.drawable.ic_shield, current == Tab.Codes, Modifier.weight(1f)) { onSelect(Tab.Codes) }
                         TabItem("导入导出", R.drawable.ic_swap, current == Tab.Io, Modifier.weight(1f)) { onSelect(Tab.Io) }
@@ -931,20 +936,22 @@ fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
 }
 
 /**
- * 选中滑块本体。
- * slot.value / slot.velocity / sweep.value 只在 graphicsLayer 与 onDrawBehind 里读，
- * 所以位移和扫光全程不触发重组。
+ * 选中指示器本体：一块「被选中的平面区域」（原型 A 变体）。
+ * 绘制顺序：极淡白填充 → 12% 左右的铜色叠层 → 上沿更亮的 1px 内侧亮边（竖直渐变）→ 1px 铜色描边。
+ * 没有径向光、没有上下体积渐变、没有高光弧、没有扫光；速度只带来 2px 级圆角变化。
+ *
+ * slot.value / slot.velocity 只在 graphicsLayer 与 onDrawBehind 里读，
+ * 所以位移全程不触发重组（和原实现一致）。
  */
 @Composable
 private fun LiquidIndicator(
     slot: Animatable<Float, AnimationVector1D>,
-    sweep: Animatable<Float, AnimationVector1D>,
     slotW: Dp,
     baseW: Dp,
 ) {
-    // 没有真实模糊（低版本 / 无 haze）时把底纱压暗一档，避免糊成一块白
+    // 没有真实模糊（低版本 / 无 haze）时填充提一点，保证选区仍然看得见
     val haze = LocalHaze.current
-    val veilTop = if (haze == null) 0x10FFFFFF else 0x16FFFFFF
+    val fillRest = if (haze == null) LiquidTab.FillRest + 0.012f else LiquidTab.FillRest
     Box(
         Modifier
             .clearAndSetSemantics {}
@@ -952,65 +959,52 @@ private fun LiquidIndicator(
             .width(baseW)
             .height(LiquidTab.Height)
             .graphicsLayer {
-                val v = slot.velocity
-                val vN = (abs(v) / LiquidTab.VelNorm).coerceIn(0f, 1f)
+                // 原型 velN 的口径是「每毫秒的 slot 进度」，这里先把 velocity 从 dp/s 换算过去
+                val vN = abs(slot.velocity) / slotW.toPx() / 1000f / LiquidTab.VelNorm
                 translationX = slot.value * slotW.toPx() + LiquidTab.Pad.toPx()
-                // 速度驱动拉伸：沿运动方向变长、垂直方向压扁
-                val stretch = 1f + LiquidTab.StretchMax * vN
-                scaleX = stretch
-                scaleY = 1f - LiquidTab.SquashCoef * (stretch - 1f)
-                transformOrigin = TransformOrigin(if (v >= 0f) 0f else 1f, 0.5f)
+                // 只有位移与 2px 级圆角变化，A 变体不做 squash&stretch
+                scaleX = 1f + 0.02f * vN.coerceIn(0f, 1f)
+                scaleY = 1f
             }
             .drawWithCache {
-                // 静态层预先建好 brush，绘制期不再分配
                 val px = 1.dp.toPx()
                 val inset = 0.5.dp.toPx()
-                val base = Brush.verticalGradient(listOf(Color(veilTop), Color(0x0AFFFFFF), Color(0x05FFFFFF)))
-                val innerEdge = Brush.verticalGradient(listOf(Color(0x00000000), Color(0x1A000000)))
-                val rim = Brush.horizontalGradient(listOf(Color(0x00FFFFFF), Color(0x66FFFFFF), Color(0x00FFFFFF)))
-                val sideLight = Brush.verticalGradient(
-                    listOf(Color(0x00FFFFFF), Color(0x2EFFFFFF), Color(0x0FFFFFFF), Color(0x00FFFFFF))
-                )
                 val rRest = LiquidTab.RadiusRest.toPx()
                 val rMoving = LiquidTab.RadiusMoving.toPx()
-                val sweepW = LiquidTab.SweepWidth.toPx()
+                val white = Color(0xFFFFFFFF)
                 val innerSize = Size(size.width - inset * 2, size.height - inset * 2)
                 val innerTopLeft = Offset(inset, inset)
                 onDrawBehind {
-                    val v = slot.velocity
-                    val vN = (abs(v) / LiquidTab.VelNorm).coerceIn(0f, 1f)
-                    val full = Size(size.width, size.height)
-                    // 越快圆角越圆（A 折射底 / B 内压边 / C 高光弧共用）
+                    val vN = (abs(slot.velocity) / slotW.toPx() / 1000f / LiquidTab.VelNorm).coerceIn(0f, 1f)
                     val cr = CornerRadius(rRest + (rMoving - rRest) * vN)
+                    val full = Size(size.width, size.height)
+                    val innerCr = CornerRadius((cr.x - inset).coerceAtLeast(0f))
 
-                    drawRoundRect(base, Offset.Zero, full, cr) // A 折射底
-                    drawRoundRect(C.brass.copy(alpha = 0.15f * vN), Offset.Zero, full, cr) // 速度越快越偏铜色
-                    drawRoundRect(innerEdge, innerTopLeft, innerSize, cr, style = Stroke(px)) // B 内压边
-                    drawArc( // C 上半圈高光
-                        rim,
-                        startAngle = 200f,
-                        sweepAngle = 140f,
-                        useCenter = false,
-                        topLeft = innerTopLeft,
-                        size = innerSize,
-                        style = Stroke(px),
+                    // 填充：3.0% 白 → 4.0%（纯色，不叠径向 / 竖渐变）
+                    drawRoundRect(
+                        white.copy(alpha = fillRest + LiquidTab.FillSpeed * vN),
+                        Offset.Zero, full, cr,
                     )
-                    drawRect(sideLight, topLeft = Offset(size.width * 0.06f, 0f), size = Size(size.width * 0.24f, size.height)) // D 左侧竖向高光
-
-                    // 落位扫光：只在切换后的一瞬间扫一遍，不常驻
-                    val s = sweep.value
-                    if (s > 0.001f && s < 0.999f) {
-                        val x = -sweepW + (size.width + sweepW) * s
-                        drawRect(
-                            Brush.horizontalGradient(
-                                listOf(Color(0x00FFFFFF), Color(0x40FFFFFF), Color(0x00FFFFFF)),
-                                startX = x,
-                                endX = x + sweepW,
-                            ),
-                            Offset.Zero,
-                            full,
-                        )
-                    }
+                    // 铜色叠层：1.2% → 3.0%
+                    drawRoundRect(
+                        C.brass.copy(alpha = LiquidTab.BrassRest + LiquidTab.BrassSpeed * vN),
+                        Offset.Zero, full, cr,
+                    )
+                    // 内侧 1px 亮边：上沿 13% → 18%，向下衰减到上沿的 10%
+                    val rimTop = LiquidTab.RimRest + LiquidTab.RimSpeed * vN
+                    val rim = Brush.verticalGradient(
+                        0f to white.copy(alpha = rimTop),
+                        0.5f to white.copy(alpha = rimTop * 0.34f),
+                        1f to white.copy(alpha = rimTop * 0.10f),
+                        startY = 0f,
+                        endY = size.height,
+                    )
+                    drawRoundRect(rim, innerTopLeft, innerSize, innerCr, style = Stroke(px))
+                    // 铜色细描：16% → 26%，1px
+                    drawRoundRect(
+                        C.brass.copy(alpha = LiquidTab.EdgeRest + LiquidTab.EdgeSpeed * vN),
+                        innerTopLeft, innerSize, innerCr, style = Stroke(px),
+                    )
                 }
             }
     )
