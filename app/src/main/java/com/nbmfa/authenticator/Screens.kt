@@ -825,7 +825,7 @@ fun PasteImportScreen(onBack: () -> Unit, onImport: (String) -> Unit, onMessage:
                         "内容",
                         text,
                         { text = it },
-                        placeholder = "otpauth://totp/GitHub:you@example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub",
+                        placeholder = "otpauth://totp/GitHub:you@example.com?secret=JBSWY3DPEHPK3PXP",
                         labelAction = {
                             if (text.isNotEmpty()) {
                                 Text(
