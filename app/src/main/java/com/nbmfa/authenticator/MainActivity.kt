@@ -1,10 +1,15 @@
 package com.nbmfa.authenticator
 
+import android.animation.ValueAnimator
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -12,13 +17,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,14 +62,66 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** 亮色下系统栏图标是深色，导航栏手势条的底衬用这个浅色 scrim。 */
+private val DarkScrim: Int = android.graphics.Color.argb(0xE6, 0xE8, 0xE5, 0xDF)
+
+private fun resolveDark(mode: ThemeMode, resources: android.content.res.Resources): Boolean = when (mode) {
+    ThemeMode.Light -> false
+    ThemeMode.Dark -> true
+    ThemeMode.System -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+}
+
+private fun ComponentActivity.applyEdgeToEdge(dark: Boolean) {
+    enableEdgeToEdge(
+        statusBarStyle = if (dark) SystemBarStyle.dark(TRANSPARENT) else SystemBarStyle.light(TRANSPARENT, DarkScrim),
+        navigationBarStyle = if (dark) SystemBarStyle.dark(TRANSPARENT) else SystemBarStyle.light(TRANSPARENT, DarkScrim),
+    )
+}
+
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        // 主题在 super.onCreate 之前定：窗口底色 / 系统栏要先于第一帧就位，避免启动时白闪或黑闪
+        val mode = Prefs.themeMode(this)
+        val dark = resolveDark(mode, resources)
+        window.setBackgroundDrawable(ColorDrawable(if (dark) 0xFF090C12.toInt() else 0xFFF4F2ED.toInt()))
+        applyEdgeToEdge(dark)
         super.onCreate(savedInstanceState)
         setContent {
-            // 没有 MaterialTheme 时 LocalIndication 的 ripple 是黑色，暗色面上按下毫无反馈
-            CompositionLocalProvider(LocalIndication provides ripple(color = Color(0x1FEEF0F5))) {
-                App()
+            var themeMode by remember { mutableStateOf(Prefs.themeMode(this)) }
+            val systemDark = isSystemInDarkTheme()
+            val isLight = when (themeMode) {
+                ThemeMode.System -> !systemDark
+                ThemeMode.Light -> true
+                ThemeMode.Dark -> false
+            }
+            // 只在明暗真的变了时重设系统栏，不要每次重组都调
+            LaunchedEffect(isLight) { applyEdgeToEdge(!isLight) }
+
+            val animated = ValueAnimator.areAnimatorsEnabled()
+            Crossfade(
+                targetState = isLight,
+                animationSpec = if (animated) tween(320, easing = FastOutSlowInEasing) else snap(),
+                label = "theme",
+            ) { light ->
+                val p = if (light) LightPalette else DarkPalette
+                CompositionLocalProvider(
+                    LocalPalette provides p,
+                    // 没有 MaterialTheme 时 LocalIndication 的 ripple 是黑色，暗色面上按下毫无反馈
+                    LocalIndication provides ripple(color = p.ripple),
+                ) {
+                    App(
+                        themeMode = themeMode,
+                        onToggleTheme = {
+                            val next = when (themeMode) {
+                                ThemeMode.System -> ThemeMode.Light
+                                ThemeMode.Light -> ThemeMode.Dark
+                                ThemeMode.Dark -> ThemeMode.System
+                            }
+                            Prefs.setThemeMode(this, next)
+                            themeMode = next
+                        },
+                    )
+                }
             }
         }
     }
@@ -84,8 +144,10 @@ private fun routeDepth(route: Route): Int = when (route) {
     else -> 1
 }
 
+private const val TRANSPARENT = android.graphics.Color.TRANSPARENT
+
 @Composable
-fun App() {
+fun App(themeMode: ThemeMode, onToggleTheme: () -> Unit) {
     val context = LocalContext.current
     val activity = context as FragmentActivity
     val vault = remember { Vault(context) }
@@ -302,12 +364,13 @@ fun App() {
     LaunchedEffect(Unit) { unlock() }
 
     if (!unlocked) {
+        val p = palette()
         Page {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Ico(R.drawable.ic_shield, C.brass, 32.dp)
-                    Text("验证器已锁定", color = C.t1, fontSize = 16.sp)
-                    Text("解锁后查看验证码", color = C.t3, fontSize = 13.sp, modifier = Modifier.clickable { unlock() })
+                    Ico(R.drawable.ic_shield, p.brass, 32.dp)
+                    Text("验证器已锁定", color = p.t1, fontSize = 16.sp)
+                    Text("解锁后查看验证码", color = p.t3, fontSize = 13.sp, modifier = Modifier.clickable { unlock() })
                 }
             }
         }
@@ -358,6 +421,7 @@ fun App() {
             when (route) {
                 Route.Home -> HomeScreen(
                     accounts = accounts,
+                    themeMode = themeMode,
                     onCopy = { code ->
                         val cm = context.getSystemService(android.content.ClipboardManager::class.java)
                         cm.setPrimaryClip(android.content.ClipData.newPlainText("验证码", code))
@@ -365,6 +429,8 @@ fun App() {
                     onDetail = { stack.add(Route.Detail(it)) },
                     onScan = { showRoot(Route.Scan) },
                     onManual = { stack.add(Route.Manual) },
+                    onToggleTheme = onToggleTheme,
+                    onMessage = { flash(it) },
                 )
 
                 Route.Scan -> ScanScreen(

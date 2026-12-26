@@ -96,15 +96,24 @@ val Mono = FontFamily.Monospace
 val LocalHaze = compositionLocalOf<HazeState?> { null }
 
 /** 只有浮在滚动内容之上的表面（BottomBar / Toast）才用毛玻璃。 */
-val HazeCardStyle = HazeStyle(
-    backgroundColor = Color(0x66101520),
-    tint = HazeTint(Color(0x0FFFFFFF)),
-    blurRadius = 20.dp,
-    fallbackTint = HazeTint(C.fallback),
-)
+fun hazeStyle(p: Palette): HazeStyle = if (p.light) {
+    HazeStyle(
+        backgroundColor = Color(0x8CFFFFFF),
+        tint = HazeTint(Color(0x14FFFFFF)),
+        blurRadius = 20.dp,
+        fallbackTint = HazeTint(p.fallback),
+    )
+} else {
+    HazeStyle(
+        backgroundColor = Color(0x66101520),
+        tint = HazeTint(Color(0x0FFFFFFF)),
+        blurRadius = 20.dp,
+        fallbackTint = HazeTint(p.fallback),
+    )
+}
 
 @Composable
-fun Ico(@DrawableRes id: Int, tint: Color = C.t2, size: Dp = 18.dp) {
+fun Ico(@DrawableRes id: Int, tint: Color = palette().t2, size: Dp = 18.dp) {
     Icon(painterResource(id), contentDescription = null, tint = tint, modifier = Modifier.size(size))
 }
 
@@ -118,19 +127,21 @@ fun Glass(
     modifier: Modifier = Modifier,
     radius: Dp = 24.dp,
     blur: Boolean = false,
-    rim: () -> Color = { C.hair },
+    rim: (() -> Color)? = null,
     bloom: () -> Float = { 0f },
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val p = palette()
+    val rimColor = rim ?: { p.hair }
     val shape = RoundedCornerShape(radius)
     val haze = LocalHaze.current
     val base = modifier.clip(shape)
     val m = when {
-        blur && haze != null -> base.hazeEffect(state = haze, style = HazeCardStyle).border(1.dp, C.hair, shape)
-        blur -> base.background(C.fallback).border(1.dp, C.hair, shape)
+        blur && haze != null -> base.hazeEffect(state = haze, style = hazeStyle(p)).border(1.dp, p.hair, shape)
+        blur -> base.background(p.fallback).border(1.dp, p.hair, shape)
         else -> base
-            .background(C.card)
-            .background(Brush.verticalGradient(listOf(C.cardRim, Color(0x00FFFFFF))))
+            .background(p.card)
+            .background(Brush.verticalGradient(listOf(p.cardRim, Color(0x00FFFFFF))))
             .drawWithCache {
                 val px = 1.dp.toPx()
                 val cr = CornerRadius(radius.toPx())
@@ -147,10 +158,10 @@ fun Glass(
                     val b = bloom()
                     if (b > 0.001f) {
                         halo.forEach { (alpha, stroke) ->
-                            drawRoundRect(C.brass.copy(alpha = alpha * b), Offset.Zero, full, cr, style = stroke)
+                            drawRoundRect(p.brass.copy(alpha = alpha * b), Offset.Zero, full, cr, style = stroke)
                         }
                     }
-                    drawRoundRect(rim(), rimTopLeft, rimSize, cr, style = Stroke(px))
+                    drawRoundRect(rimColor(), rimTopLeft, rimSize, cr, style = Stroke(px))
                 }
             }
     }
@@ -159,17 +170,29 @@ fun Glass(
 
 @Composable
 fun AmbientLight(modifier: Modifier = Modifier) {
+    val p = palette()
+    // 深色：左上冷蓝 + 右下暖铜。亮色：同一位置压得更淡，避免在纸底上糊成一片灰。
+    val cool = if (p.light) Color(0xFF4F6C93) else Color(0xFF4A6896)
+    val coolStops = if (p.light) listOf(0x33, 0x14, 0x00) else listOf(0x66, 0x33, 0x00)
+    val coolRadius = if (p.light) 1.35f else 1.1f
+    val warm = Color(0xFFB07C3E)
+    val warmStops = if (p.light) listOf(0x2E, 0x12, 0x00) else listOf(0x6B, 0x2E, 0x00)
+    val warmRadius = if (p.light) 1.45f else 1.2f
     Canvas(modifier) {
         drawRect(
             Brush.radialGradient(
-                0f to Color(0x664A6896), 0.55f to Color(0x334A6896), 1f to Color(0x004A6896),
-                center = Offset(0f, 0f), radius = size.width * 1.1f,
+                0f to cool.copy(alpha = coolStops[0] / 255f),
+                0.55f to cool.copy(alpha = coolStops[1] / 255f),
+                1f to cool.copy(alpha = coolStops[2] / 255f),
+                center = Offset(0f, 0f), radius = size.width * coolRadius,
             )
         )
         drawRect(
             Brush.radialGradient(
-                0f to Color(0x6BB07C3E), 0.5f to Color(0x2EB07C3E), 1f to Color(0x00B07C3E),
-                center = Offset(size.width, size.height), radius = size.width * 1.2f,
+                0f to warm.copy(alpha = warmStops[0] / 255f),
+                0.5f to warm.copy(alpha = warmStops[1] / 255f),
+                1f to warm.copy(alpha = warmStops[2] / 255f),
+                center = Offset(size.width, size.height), radius = size.width * warmRadius,
             )
         )
     }
@@ -182,7 +205,7 @@ fun AmbientLight(modifier: Modifier = Modifier) {
 @Composable
 fun Page(haze: Boolean = true, content: @Composable () -> Unit) {
     val state = rememberHazeState()
-    Box(Modifier.fillMaxSize().background(C.bg)) {
+    Box(Modifier.fillMaxSize().background(palette().bg)) {
         AmbientLight(Modifier.matchParentSize())
         CompositionLocalProvider(LocalHaze provides if (haze) state else null) { content() }
     }
@@ -190,6 +213,7 @@ fun Page(haze: Boolean = true, content: @Composable () -> Unit) {
 
 @Composable
 fun PageHeader(title: String, subtitle: String = "", onBack: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
+    val p = palette()
     Row(
         Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -198,11 +222,11 @@ fun PageHeader(title: String, subtitle: String = "", onBack: (() -> Unit)? = nul
             Box(
                 Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onBack),
                 contentAlignment = Alignment.Center,
-            ) { Ico(R.drawable.ic_chevron, C.t2) }
+            ) { Ico(R.drawable.ic_chevron, p.t2) }
         }
         Column(Modifier.weight(1f).padding(start = if (onBack != null) 4.dp else 0.dp)) {
-            Text(title, color = C.t1, fontSize = 28.sp, fontWeight = FontWeight.Medium, lineHeight = 32.sp)
-            if (subtitle.isNotEmpty()) Text(subtitle, color = C.t2, fontSize = 13.sp, lineHeight = 20.sp)
+            Text(title, color = p.t1, fontSize = 28.sp, fontWeight = FontWeight.Medium, lineHeight = 32.sp)
+            if (subtitle.isNotEmpty()) Text(subtitle, color = p.t2, fontSize = 13.sp, lineHeight = 20.sp)
         }
         trailing?.invoke()
     }
@@ -210,15 +234,16 @@ fun PageHeader(title: String, subtitle: String = "", onBack: (() -> Unit)? = nul
 
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, enabled: Boolean = true, modifier: Modifier = Modifier) {
+    val p = palette()
     Box(
         modifier
             .fillMaxWidth()
             .height(52.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(if (enabled) C.t1 else C.t1.copy(alpha = 0.4f))
+            .background(if (enabled) p.btn else p.btn.copy(alpha = 0.4f))
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = C.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium) }
+    ) { Text(text, color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium) }
 }
 
 @Composable
@@ -238,11 +263,12 @@ fun Field(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val p = palette()
     val borderColor by animateColorAsState(
         when {
-            error != null -> C.danger.copy(alpha = 0.6f)
-            focused -> C.brass.copy(alpha = 0.55f)
-            else -> C.hair
+            error != null -> p.danger.copy(alpha = 0.6f)
+            focused -> p.brass.copy(alpha = 0.55f)
+            else -> p.hair
         },
         animationSpec = tween(150),
         label = "fieldBorder",
@@ -252,7 +278,7 @@ fun Field(
             Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(label, color = C.t3, fontSize = 12.sp)
+            Text(label, color = p.t3, fontSize = 12.sp)
             if (labelAction != null) {
                 Spacer(Modifier.weight(1f))
                 labelAction()
@@ -263,10 +289,10 @@ fun Field(
             onValueChange = onChange,
             singleLine = singleLine,
             textStyle = TextStyle(
-                color = C.t1, fontSize = 15.sp,
+                color = p.t1, fontSize = 15.sp,
                 fontFamily = if (mono) Mono else FontFamily.Default,
             ),
-            cursorBrush = SolidColor(C.brass),
+            cursorBrush = SolidColor(p.brass),
             visualTransformation = if (secure) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(
                 keyboardType = keyboardType,
@@ -280,13 +306,13 @@ fun Field(
                     Modifier.fillMaxWidth()
                         .height(if (singleLine) 48.dp else 88.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0x14FFFFFF))
+                        .background(p.field)
                         .border(1.dp, borderColor, RoundedCornerShape(12.dp))
                         .padding(horizontal = 14.dp),
                     contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart,
                 ) {
                     if (value.isEmpty()) {
-                        Text(placeholder, color = C.t3, fontSize = 15.sp, modifier = Modifier.padding(top = if (singleLine) 0.dp else 12.dp))
+                        Text(placeholder, color = p.t3, fontSize = 15.sp, modifier = Modifier.padding(top = if (singleLine) 0.dp else 12.dp))
                     }
                     Box(Modifier.padding(top = if (singleLine) 0.dp else 12.dp)) { inner() }
                 }
@@ -299,7 +325,7 @@ fun Field(
         ) {
             Text(
                 error.orEmpty(),
-                color = C.danger,
+                color = p.danger,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(start = 4.dp, top = 6.dp),
             )
@@ -322,8 +348,9 @@ fun TextArea(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val p = palette()
     val borderColor by animateColorAsState(
-        if (focused) C.brass.copy(alpha = 0.55f) else C.hair,
+        if (focused) p.brass.copy(alpha = 0.55f) else p.hair,
         animationSpec = tween(150),
         label = "textAreaBorder",
     )
@@ -332,7 +359,7 @@ fun TextArea(
             Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(label, color = C.t3, fontSize = 12.sp)
+            Text(label, color = p.t3, fontSize = 12.sp)
             if (labelAction != null) {
                 Spacer(Modifier.weight(1f))
                 labelAction()
@@ -342,12 +369,12 @@ fun TextArea(
             value = value,
             onValueChange = onChange,
             textStyle = TextStyle(
-                color = C.t1,
+                color = p.t1,
                 fontSize = 13.sp,
                 lineHeight = 20.sp,
                 fontFamily = Mono,
             ),
-            cursorBrush = SolidColor(C.brass),
+            cursorBrush = SolidColor(p.brass),
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Text,
                 capitalization = KeyboardCapitalization.None,
@@ -358,7 +385,7 @@ fun TextArea(
             modifier = Modifier.fillMaxWidth()
                 .heightIn(min = minHeight, max = maxHeight)
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color(0x14FFFFFF))
+                .background(p.field)
                 .border(1.dp, borderColor, RoundedCornerShape(12.dp))
                 .padding(14.dp)
                 .verticalScroll(rememberScrollState()),
@@ -367,7 +394,7 @@ fun TextArea(
                     if (value.isEmpty()) {
                         Text(
                             placeholder,
-                            color = C.t3,
+                            color = p.t3,
                             fontSize = 13.sp,
                             lineHeight = 20.sp,
                             fontFamily = Mono,
@@ -380,15 +407,21 @@ fun TextArea(
     }
 }
 
+/**
+ * danger = true 时才把标题染成危险色。不要靠颜色相等来判断：
+ * Palette 换了之后 `tint == 某常量颜色` 会恒不成立，删除行就会退化成普通行。
+ */
 @Composable
 fun RowItem(
     @DrawableRes icon: Int,
     title: String,
     sub: String,
     badge: String? = null,
-    tint: Color = C.t2,
+    tint: Color = palette().t2,
+    danger: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val p = palette()
     Row(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
@@ -399,12 +432,12 @@ fun RowItem(
         Ico(icon, tint)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = if (tint == C.danger) C.danger else C.t1, fontSize = 15.sp, fontWeight = FontWeight.Medium, lineHeight = 20.sp)
-            Text(sub, color = C.t3, fontSize = 13.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(title, color = if (danger) p.danger else p.t1, fontSize = 15.sp, fontWeight = FontWeight.Medium, lineHeight = 20.sp)
+            Text(sub, color = p.t3, fontSize = 13.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        if (badge != null) Text(badge, color = C.brass, fontSize = 12.sp)
+        if (badge != null) Text(badge, color = p.brass, fontSize = 12.sp)
         Spacer(Modifier.width(6.dp))
-        Ico(R.drawable.ic_chevron, C.t3)
+        Ico(R.drawable.ic_chevron, p.t3)
     }
 }
 
@@ -413,6 +446,7 @@ fun Toast(text: String?) {
     // 退场动画期间还需要一段文案，所以留一份最后一次显示的内容
     var last by remember { mutableStateOf("") }
     if (text != null) last = text
+    val p = palette()
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         AnimatedVisibility(
             visible = text != null,
@@ -425,7 +459,7 @@ fun Toast(text: String?) {
                 radius = 16.dp,
                 blur = true,
             ) {
-                Text(last, color = C.t1, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                Text(last, color = p.t1, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
         }
     }

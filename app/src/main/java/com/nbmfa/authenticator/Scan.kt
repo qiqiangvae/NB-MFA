@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,6 +66,20 @@ import kotlin.math.min
 
 @Composable
 fun ScanScreen(
+    active: Boolean,
+    onClose: () -> Unit,
+    onDecoded: (String) -> Unit,
+    onManual: () -> Unit,
+    onMessage: (String) -> Unit,
+) {
+    // 扫码页永远深色：相机画面上的玻璃与文字按深色 Palette 取色，不跟随主题
+    CompositionLocalProvider(LocalPalette provides DarkPalette) {
+        ScanBody(active, onClose, onDecoded, onManual, onMessage)
+    }
+}
+
+@Composable
+private fun ScanBody(
     active: Boolean,
     onClose: () -> Unit,
     onDecoded: (String) -> Unit,
@@ -120,6 +135,7 @@ fun ScanScreen(
         albumLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 
+    val p = palette()
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         val viewfinder = minOf(232.dp, maxHeight * 0.32f)
         if (granted) {
@@ -145,8 +161,8 @@ fun ScanScreen(
                 val h = this.size.height
                 val i = sw / 2f
                 fun corner(x: Float, y: Float, dx: Float, dy: Float) {
-                    drawLine(C.brass, Offset(x, y), Offset(x + dx, y), sw, StrokeCap.Round)
-                    drawLine(C.brass, Offset(x, y), Offset(x, y + dy), sw, StrokeCap.Round)
+                    drawLine(p.brass, Offset(x, y), Offset(x + dx, y), sw, StrokeCap.Round)
+                    drawLine(p.brass, Offset(x, y), Offset(x, y + dy), sw, StrokeCap.Round)
                 }
                 corner(i, i, len, len)
                 corner(w - i, i, -len, len)
@@ -160,11 +176,11 @@ fun ScanScreen(
                 Modifier.align(Alignment.Center).padding(horizontal = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("需要相机权限才能扫码", color = C.t1, fontSize = 15.sp)
+                Text("需要相机权限才能扫码", color = p.t1, fontSize = 15.sp)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     if (permanentlyDenied) "去系统设置" else "点这里再试一次",
-                    color = C.brass,
+                    color = p.brass,
                     fontSize = 13.sp,
                     modifier = Modifier.clickable {
                         if (permanentlyDenied) {
@@ -194,10 +210,10 @@ fun ScanScreen(
                     Box(
                         Modifier.size(48.dp).clickable(onClick = onClose),
                         contentAlignment = Alignment.Center,
-                    ) { Ico(R.drawable.ic_close, C.t1) }
+                    ) { Ico(R.drawable.ic_close, p.t1) }
                 }
                 Spacer(Modifier.weight(1f))
-                Text("扫码添加", color = C.t1, fontSize = 15.sp)
+                Text("扫码添加", color = p.t1, fontSize = 15.sp)
                 Spacer(Modifier.weight(1f))
                 Glass(Modifier, radius = 24.dp) {
                     Box(
@@ -206,7 +222,7 @@ fun ScanScreen(
                             camera?.cameraControl?.enableTorch(torch)
                         },
                         contentAlignment = Alignment.Center,
-                    ) { Ico(R.drawable.ic_torch, if (torch) C.brass else C.t1) }
+                    ) { Ico(R.drawable.ic_torch, if (torch) p.brass else p.t1) }
                 }
             }
         }
@@ -221,7 +237,7 @@ fun ScanScreen(
         ) {
             Glass(Modifier.fillMaxWidth(), radius = 28.dp) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("将二维码放入框内", color = C.t2, fontSize = 13.sp)
+                    Text("将二维码放入框内", color = p.t2, fontSize = 13.sp)
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ScanAction(R.drawable.ic_image, "相册选图", Modifier.weight(1f)) { gallery() }
@@ -232,7 +248,7 @@ fun ScanScreen(
                         ScanAction(R.drawable.ic_keyboard, "手动输入", Modifier.weight(1f)) { onManual() }
                     }
                     Spacer(Modifier.height(10.dp))
-                    Text("支持 otpauth:// 链接与 Google 迁移二维码", color = C.t3, fontSize = 12.sp)
+                    Text("支持 otpauth:// 链接与 Google 迁移二维码", color = p.t3, fontSize = 12.sp)
                 }
             }
         }
@@ -241,18 +257,19 @@ fun ScanScreen(
 
 @Composable
 private fun ScanAction(icon: Int, label: String, modifier: Modifier, onClick: () -> Unit) {
+    val p = palette()
     Column(
         modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0x14FFFFFF))
-            .border(1.dp, C.hair, RoundedCornerShape(14.dp))
+            .background(p.field)
+            .border(1.dp, p.hair, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Ico(icon, C.t2, 20.dp)
+        Ico(icon, p.t2, 20.dp)
         Spacer(Modifier.height(4.dp))
-        Text(label, color = C.t1, fontSize = 12.sp)
+        Text(label, color = p.t1, fontSize = 12.sp)
     }
 }
 
