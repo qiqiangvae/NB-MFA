@@ -1038,9 +1038,11 @@ private fun LiquidIndicator(
 
                     // 平面选区：只用一个上亮下暗的填充，不描边——整圈描边会读成一个「矩形框」，
                     // 这正是之前被说像「长方形背景」的原因。
-                    val topAlpha = if (p.light) 0.062f + 0.010f * vN else 0.050f + 0.010f * vN
-                    val bottomAlpha = if (p.light) 0.026f else 0.020f
-                    val shade = if (p.light) Color(0xFF1B1E25) else Color(0xFFFFFFFF)
+                    // 亮色下选区用「白」抬起，而不是压深：压深会让选中块变成中性灰，
+                    // 和暖纸底栏不是一个色系，看着像两块不同的颜色。
+                    val topAlpha = if (p.light) 0.62f else 0.050f + 0.010f * vN
+                    val bottomAlpha = if (p.light) 0.40f else 0.020f
+                    val shade = Color(0xFFFFFFFF)
                     drawRoundRect(
                         Brush.verticalGradient(
                             0f to shade.copy(alpha = topAlpha),
