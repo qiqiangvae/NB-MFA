@@ -9,6 +9,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +26,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -28,6 +38,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,7 +55,12 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { App() }
+        setContent {
+            // 没有 MaterialTheme 时 LocalIndication 的 ripple 是黑色，暗色面上按下毫无反馈
+            CompositionLocalProvider(LocalIndication provides ripple(color = Color(0x1FEEF0F5))) {
+                App()
+            }
+        }
     }
 }
 
@@ -56,6 +72,12 @@ sealed interface Route {
     data object Manual : Route
     data class Password(val exporting: Boolean, val text: String?) : Route
     data class ExportQr(val index: Int) : Route
+}
+
+/** 0 = 根级（tab），1 = 二级页面。用来决定转场方向。 */
+private fun routeDepth(route: Route): Int = when (route) {
+    Route.Home, Route.Scan, Route.Io -> 0
+    else -> 1
 }
 
 @Composable
@@ -235,117 +257,145 @@ fun App() {
         }
     }
 
-    Page(haze = current != Route.Scan) {
-        when (current) {
-            Route.Home -> HomeScreen(
-                accounts = accounts,
-                onCopy = { code ->
-                    val cm = context.getSystemService(android.content.ClipboardManager::class.java)
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("验证码", code))
-                    flash("已复制")
-                },
-                onDetail = { stack.add(Route.Detail(it)) },
-            )
+    // Page 始终 remember 一份 HazeState，是否参与模糊按 AnimatedContent 的目标路由决定
+    val hazeEnabled = current != Route.Scan
 
-            Route.Scan -> ScanScreen(
-                active = true,
-                onClose = { showRoot(Route.Home) },
-                onDecoded = { importDecoded(it) },
-                onManual = { stack.add(Route.Manual) },
-                onMessage = { flash(it) },
-            )
-
-            Route.Io -> IoScreen(
-                accounts = accounts,
-                onEncryptedExport = { stack.add(Route.Password(exporting = true, text = null)) },
-                onPlainExport = { shareText(makeBackup(accounts, null).toText(), "json", "application/json", "导出") },
-                onTextExport = { shareText(accounts.joinToString("\n") { toUri(it) }, "txt", "text/plain", "导出") },
-                onQrExport = { stack.add(Route.ExportQr(0)) },
-                onPickFile = { pickFile.launch(arrayOf("*/*")) },
-                onAlbumImport = {
-                    pickAlbum.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                },
-            )
-
-            is Route.Detail -> {
-                val acc = accounts.find { it.id == (current as Route.Detail).id }
-                if (acc == null) {
-                    back()
-                } else {
-                    DetailScreen(
-                        acc = acc,
-                        onBack = { back() },
-                        onSave = { issuer, account ->
-                            persist(accounts.map { if (it.id == acc.id) it.copy(issuer = issuer.ifEmpty { "未命名" }, account = account) else it })
-                            flash("已保存")
-                        },
-                        onDelete = {
-                            val doDelete = {
-                                persist(accounts.filterNot { it.id == acc.id })
-                                flash("已删除")
-                                showRoot(Route.Home)
-                            }
-                            if (Bio.available(activity)) {
-                                Bio.confirm(activity, "删除账户", "验证身份后删除 ${acc.issuer}", onSuccess = doDelete)
-                            } else {
-                                doDelete()
-                            }
-                        },
-                        onCopy = { text ->
-                            val cm = context.getSystemService(android.content.ClipboardManager::class.java)
-                            cm.setPrimaryClip(android.content.ClipData.newPlainText("otpauth", text))
-                            flash("已复制")
-                        },
-                    )
+    Page(haze = hazeEnabled) {
+        AnimatedContent(
+            targetState = current,
+            transitionSpec = {
+                val from = routeDepth(initialState)
+                val to = routeDepth(targetState)
+                when {
+                    // 进二级页：从右侧推入
+                    to > from -> (
+                        slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it / 3 } +
+                            fadeIn(tween(200, delayMillis = 60))
+                        ) togetherWith fadeOut(tween(140))
+                    // 返回：方向相反
+                    to < from -> (
+                        slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { -it / 3 } +
+                            fadeIn(tween(200, delayMillis = 60))
+                        ) togetherWith fadeOut(tween(140))
+                    // 同级（切 tab）：只淡入淡出
+                    else -> fadeIn(tween(160)) togetherWith fadeOut(tween(120))
                 }
-            }
+            },
+            label = "route",
+            modifier = Modifier.fillMaxSize(),
+        ) { route ->
+            when (route) {
+                Route.Home -> HomeScreen(
+                    accounts = accounts,
+                    onCopy = { code ->
+                        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("验证码", code))
+                        flash("已复制")
+                    },
+                    onDetail = { stack.add(Route.Detail(it)) },
+                    onScan = { showRoot(Route.Scan) },
+                    onManual = { stack.add(Route.Manual) },
+                )
 
-            Route.Manual -> ManualScreen(
-                onBack = { back() },
-                onAddUri = { link ->
-                    try {
-                        if (addAccounts(listOf(parseUri(link))) > 0) showRoot(Route.Home)
-                    } catch (e: Exception) {
-                        flash(e.message ?: "无法解析链接")
-                    }
-                },
-                onAddManual = { issuer, account, secret ->
-                    try {
-                        if (addAccounts(listOf(newAccount(issuer, account, secret))) > 0) showRoot(Route.Home)
-                    } catch (e: Exception) {
-                        flash(e.message ?: "密钥格式不对")
-                    }
-                },
-            )
+                Route.Scan -> ScanScreen(
+                    active = true,
+                    onClose = { showRoot(Route.Home) },
+                    onDecoded = { importDecoded(it) },
+                    onManual = { stack.add(Route.Manual) },
+                    onMessage = { flash(it) },
+                )
 
-            is Route.Password -> {
-                val route = current as Route.Password
-                PasswordScreen(
-                    exporting = route.exporting,
+                Route.Io -> IoScreen(
+                    accounts = accounts,
+                    onEncryptedExport = { stack.add(Route.Password(exporting = true, text = null)) },
+                    onPlainExport = { shareText(makeBackup(accounts, null).toText(), "json", "application/json", "导出") },
+                    onTextExport = { shareText(accounts.joinToString("\n") { toUri(it) }, "txt", "text/plain", "导出") },
+                    onQrExport = { stack.add(Route.ExportQr(0)) },
+                    onPickFile = { pickFile.launch(arrayOf("*/*")) },
+                    onAlbumImport = {
+                        pickAlbum.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                )
+
+                is Route.Detail -> {
+                    val acc = accounts.find { it.id == route.id }
+                    if (acc == null) {
+                        LaunchedEffect(route.id) { back() }
+                    } else {
+                        DetailScreen(
+                            acc = acc,
+                            onBack = { back() },
+                            onSave = { issuer, account ->
+                                persist(accounts.map { if (it.id == acc.id) it.copy(issuer = issuer.ifEmpty { "未命名" }, account = account) else it })
+                                flash("已保存")
+                            },
+                            onDelete = {
+                                val doDelete = {
+                                    persist(accounts.filterNot { it.id == acc.id })
+                                    flash("已删除")
+                                    showRoot(Route.Home)
+                                }
+                                if (Bio.available(activity)) {
+                                    Bio.confirm(activity, "删除账户", "验证身份后删除 ${acc.issuer}", onSuccess = doDelete)
+                                } else {
+                                    doDelete()
+                                }
+                            },
+                            onCopy = { text ->
+                                val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("otpauth", text))
+                                flash("已复制")
+                            },
+                        )
+                    }
+                }
+
+                Route.Manual -> ManualScreen(
                     onBack = { back() },
-                    onSubmit = { password ->
-                        if (route.exporting) {
-                            shareText(makeBackup(accounts, password).toText(), "json", "application/json", "导出加密备份")
-                            back()
-                            null
-                        } else {
-                            try {
-                                val list = readBackup(route.text.orEmpty(), password)
-                                if (addAccounts(list) > 0) showRoot(Route.Home)
-                                null
-                            } catch (e: Exception) {
-                                e.message ?: "解锁失败"
-                            }
+                    onAddUri = { link ->
+                        try {
+                            if (addAccounts(listOf(parseUri(link))) > 0) showRoot(Route.Home)
+                        } catch (e: Exception) {
+                            flash(e.message ?: "无法解析链接")
+                        }
+                    },
+                    onAddManual = { issuer, account, secret ->
+                        try {
+                            if (addAccounts(listOf(newAccount(issuer, account, secret))) > 0) showRoot(Route.Home)
+                        } catch (e: Exception) {
+                            flash(e.message ?: "密钥格式不对")
                         }
                     },
                 )
-            }
 
-            is Route.ExportQr -> ExportQrScreen(
-                accounts = accounts,
-                startIndex = (current as Route.ExportQr).index,
-                onBack = { back() },
-            )
+                is Route.Password -> {
+                    PasswordScreen(
+                        exporting = route.exporting,
+                        onBack = { back() },
+                        onSubmit = { password ->
+                            if (route.exporting) {
+                                shareText(makeBackup(accounts, password).toText(), "json", "application/json", "导出加密备份")
+                                back()
+                                null
+                            } else {
+                                try {
+                                    val list = readBackup(route.text.orEmpty(), password)
+                                    if (addAccounts(list) > 0) showRoot(Route.Home)
+                                    null
+                                } catch (e: Exception) {
+                                    e.message ?: "解锁失败"
+                                }
+                            }
+                        },
+                    )
+                }
+
+                is Route.ExportQr -> ExportQrScreen(
+                    accounts = accounts,
+                    startIndex = route.index,
+                    onBack = { back() },
+                )
+            }
         }
 
         if (rootTab != null && rootTab != Tab.Scan) {

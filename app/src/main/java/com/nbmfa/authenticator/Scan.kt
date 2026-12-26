@@ -1,9 +1,11 @@
 package com.nbmfa.authenticator
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,6 +21,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -52,7 +56,10 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import java.util.concurrent.Executors
 import kotlin.math.min
 
@@ -65,11 +72,31 @@ fun ScanScreen(
     onMessage: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var granted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    var deniedOnce by remember { mutableStateOf(false) }
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        granted = ok
+        if (!ok) deniedOnce = true
+    }
     LaunchedEffect(Unit) { if (!granted) permLauncher.launch(Manifest.permission.CAMERA) }
+
+    // 从系统设置回到页面时重新检查权限
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val activity = context as? android.app.Activity
+    val permanentlyDenied = !granted && deniedOnce && activity != null &&
+        !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
 
     var torch by remember { mutableStateOf(false) }
     var camera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
@@ -93,7 +120,8 @@ fun ScanScreen(
         albumLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+        val viewfinder = minOf(232.dp, maxHeight * 0.32f)
         if (granted) {
             CameraPreview(
                 active = active,
@@ -108,21 +136,23 @@ fun ScanScreen(
             )
         }
 
-        // 取景框四角
-        Canvas(Modifier.align(Alignment.Center).size(232.dp)) {
-            val len = 28.dp.toPx()
-            val sw = 3.dp.toPx()
-            val w = size.width
-            val h = size.height
-            val c = C.brass
-            fun corner(x: Float, y: Float, dx: Float, dy: Float) {
-                drawLine(c, Offset(x, y), Offset(x + dx, y), sw, StrokeCap.Round)
-                drawLine(c, Offset(x, y), Offset(x, y + dy), sw, StrokeCap.Round)
+        // 取景框四角（没有权限时不画，避免和权限提示叠在一起）
+        if (granted) {
+            Canvas(Modifier.align(Alignment.Center).size(viewfinder)) {
+                val len = 28.dp.toPx()
+                val sw = 3.dp.toPx()
+                val w = this.size.width
+                val h = this.size.height
+                val i = sw / 2f
+                fun corner(x: Float, y: Float, dx: Float, dy: Float) {
+                    drawLine(C.brass, Offset(x, y), Offset(x + dx, y), sw, StrokeCap.Round)
+                    drawLine(C.brass, Offset(x, y), Offset(x, y + dy), sw, StrokeCap.Round)
+                }
+                corner(i, i, len, len)
+                corner(w - i, i, -len, len)
+                corner(i, h - i, len, -len)
+                corner(w - i, h - i, -len, -len)
             }
-            corner(0f, 0f, len, len)
-            corner(w, 0f, -len, len)
-            corner(0f, h, len, -len)
-            corner(w, h, -len, -len)
         }
 
         if (!granted) {
@@ -133,63 +163,77 @@ fun ScanScreen(
                 Text("需要相机权限才能扫码", color = C.t1, fontSize = 15.sp)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "点这里再试一次",
+                    if (permanentlyDenied) "去系统设置" else "点这里再试一次",
                     color = C.brass,
                     fontSize = 13.sp,
-                    modifier = Modifier.clickable { permLauncher.launch(Manifest.permission.CAMERA) },
+                    modifier = Modifier.clickable {
+                        if (permanentlyDenied) {
+                            val intent = Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", context.packageName, null),
+                            )
+                            context.startActivity(intent)
+                        } else {
+                            permLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    },
                 )
             }
         }
 
-        // 顶部玻璃条
-        Row(
+        // 顶部玻璃条（压在相机画面上，加一层 scrim 才读得清）
+        Box(
             Modifier.align(Alignment.TopCenter)
                 .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color(0x00000000))))
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
         ) {
-            Glass(Modifier, radius = 22.dp) {
-                Box(
-                    Modifier.size(44.dp).clickable(onClick = onClose),
-                    contentAlignment = Alignment.Center,
-                ) { Ico(R.drawable.ic_close, C.t1) }
-            }
-            Spacer(Modifier.weight(1f))
-            Text("扫码添加", color = C.t1, fontSize = 15.sp)
-            Spacer(Modifier.weight(1f))
-            Glass(Modifier, radius = 22.dp) {
-                Box(
-                    Modifier.size(44.dp).clickable(enabled = granted) {
-                        torch = !torch
-                        camera?.cameraControl?.enableTorch(torch)
-                    },
-                    contentAlignment = Alignment.Center,
-                ) { Ico(R.drawable.ic_torch, if (torch) C.brass else C.t1) }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Glass(Modifier, radius = 24.dp) {
+                    Box(
+                        Modifier.size(48.dp).clickable(onClick = onClose),
+                        contentAlignment = Alignment.Center,
+                    ) { Ico(R.drawable.ic_close, C.t1) }
+                }
+                Spacer(Modifier.weight(1f))
+                Text("扫码添加", color = C.t1, fontSize = 15.sp)
+                Spacer(Modifier.weight(1f))
+                Glass(Modifier, radius = 24.dp) {
+                    Box(
+                        Modifier.size(48.dp).clickable(enabled = granted) {
+                            torch = !torch
+                            camera?.cameraControl?.enableTorch(torch)
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) { Ico(R.drawable.ic_torch, if (torch) C.brass else C.t1) }
+                }
             }
         }
 
-        // 底部玻璃面板
-        Glass(
+        // 底部面板，外侧再加一层反向 scrim
+        Box(
             Modifier.align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color(0x00000000), Color(0xCC000000))))
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 20.dp),
-            radius = 26.dp,
         ) {
-            Column(Modifier.padding(16.dp)) {
-                Text("将二维码放入框内", color = C.t2, fontSize = 13.sp)
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ScanAction(R.drawable.ic_image, "相册选图", Modifier.weight(1f)) { gallery() }
-                    ScanAction(R.drawable.ic_link, "粘贴链接", Modifier.weight(1f)) {
-                        val text = clipboard.getText()?.text?.trim().orEmpty()
-                        if (text.isEmpty()) onMessage("剪贴板里没有内容") else onDecoded(text)
+            Glass(Modifier.fillMaxWidth(), radius = 28.dp) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("将二维码放入框内", color = C.t2, fontSize = 13.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ScanAction(R.drawable.ic_image, "相册选图", Modifier.weight(1f)) { gallery() }
+                        ScanAction(R.drawable.ic_link, "粘贴链接", Modifier.weight(1f)) {
+                            val text = clipboard.getText()?.text?.trim().orEmpty()
+                            if (text.isEmpty()) onMessage("剪贴板里没有内容") else onDecoded(text)
+                        }
+                        ScanAction(R.drawable.ic_keyboard, "手动输入", Modifier.weight(1f)) { onManual() }
                     }
-                    ScanAction(R.drawable.ic_keyboard, "手动输入", Modifier.weight(1f)) { onManual() }
+                    Spacer(Modifier.height(10.dp))
+                    Text("支持 otpauth:// 链接与 Google 迁移二维码", color = C.t3, fontSize = 12.sp)
                 }
-                Spacer(Modifier.height(10.dp))
-                Text("支持 otpauth:// 链接与 Google 迁移二维码", color = C.t3, fontSize = 12.sp)
             }
         }
     }
@@ -227,6 +271,7 @@ private fun CameraPreview(
     }
     val scanEnabledRef = remember { mutableStateOf(scanEnabled) }
     scanEnabledRef.value = scanEnabled
+    val luma = remember { LumaBuffer() }
 
     DisposableEffect(Unit) { onDispose { executor.shutdown() } }
 
@@ -240,7 +285,7 @@ private fun CameraPreview(
         analysis.setAnalyzer(executor) { image ->
             try {
                 if (scanEnabledRef.value) {
-                    val raw = analyzeYuv(image)
+                    val raw = analyzeYuv(image, luma)
                     if (raw != null) ContextCompat.getMainExecutor(context).execute { onCode(raw) }
                 }
             } finally {
@@ -264,23 +309,32 @@ private fun CameraPreview(
     AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
 }
 
-private fun analyzeYuv(image: ImageProxy): String? {
+/** 每帧复用同一份亮度缓冲，只有尺寸变化时才重新分配。 */
+private class LumaBuffer {
+    var data = ByteArray(0)
+    var row = ByteArray(0)
+}
+
+private fun analyzeYuv(image: ImageProxy, buf: LumaBuffer): String? {
     val plane = image.planes[0]
     val width = image.width
     val height = image.height
     val buffer = plane.buffer
     val rowStride = plane.rowStride
-    val data = ByteArray(width * height)
+    val n = width * height
+    if (buf.data.size != n) buf.data = ByteArray(n)
+    val data = buf.data
     if (rowStride == width) {
         buffer.get(data, 0, min(buffer.remaining(), data.size))
     } else {
-        val row = ByteArray(rowStride)
+        if (buf.row.size != rowStride) buf.row = ByteArray(rowStride)
+        val row = buf.row
         var offset = 0
         for (y in 0 until height) {
             buffer.position(y * rowStride)
-            val n = min(rowStride, buffer.remaining())
-            buffer.get(row, 0, n)
-            val len = min(width, n)
+            val count = min(rowStride, buffer.remaining())
+            buffer.get(row, 0, count)
+            val len = min(width, count)
             System.arraycopy(row, 0, data, offset, len)
             offset += len
         }

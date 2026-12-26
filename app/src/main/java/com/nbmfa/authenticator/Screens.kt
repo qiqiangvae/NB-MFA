@@ -1,8 +1,17 @@
 package com.nbmfa.authenticator
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -30,7 +39,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,64 +56,153 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun HomeScreen(accounts: List<Account>, onCopy: (String) -> Unit, onDetail: (String) -> Unit) {
+fun HomeScreen(
+    accounts: List<Account>,
+    onCopy: (String) -> Unit,
+    onDetail: (String) -> Unit,
+    onScan: () -> Unit,
+    onManual: () -> Unit,
+) {
     val now by produceState(System.currentTimeMillis()) {
         while (true) {
             value = System.currentTimeMillis()
             delay(1000 - value % 1000 + 20)
         }
     }
+    val haze = LocalHaze.current
     Column(Modifier.fillMaxSize()) {
         PageHeader("验证码", "${accounts.size} 个账户")
         if (accounts.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(bottom = 80.dp)) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 32.dp).padding(bottom = 110.dp),
+                ) {
                     Ico(R.drawable.ic_shield, C.t3, 28.dp)
                     Spacer(Modifier.height(12.dp))
                     Text("还没有账户", color = C.t1, fontSize = 15.sp)
                     Spacer(Modifier.height(6.dp))
                     Text("扫描服务商提供的二维码，或用导入导出页导入备份", color = C.t3, fontSize = 13.sp, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(24.dp))
+                    PrimaryButton("扫码添加", onClick = onScan)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "手动输入密钥",
+                        color = C.brass,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onManual)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
                 }
             }
         } else {
             LazyColumn(
+                modifier = if (haze != null) Modifier.hazeSource(haze) else Modifier,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 110.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(accounts, key = { it.id }) { acc ->
                     val st = codeAt(acc, now)
-                    Glass(Modifier.fillMaxWidth(), radius = 22.dp) {
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .combinedClickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = { onCopy(st.code) },
-                                    onLongClick = { onDetail(acc.id) },
-                                )
-                                .padding(horizontal = 18.dp, vertical = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(acc.issuer, color = C.t1, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(acc.account, color = C.t3, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    var copied by remember(acc.id) { mutableStateOf(false) }
+                    var menu by remember(acc.id) { mutableStateOf(false) }
+                    val haptic = LocalHapticFeedback.current
+
+                    val copy: () -> Unit = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onCopy(st.code)
+                        copied = true
+                    }
+
+                    LaunchedEffect(copied) {
+                        if (copied) {
+                            delay(1200)
+                            copied = false
+                        }
+                    }
+
+                    Glass(Modifier.fillMaxWidth(), radius = 24.dp) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier.weight(1f)
+                                    .semantics(mergeDescendants = true) {}
+                                    .combinedClickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClickLabel = "复制验证码",
+                                        onLongClickLabel = "查看详情",
+                                        onLongClick = { onDetail(acc.id) },
+                                        onClick = { copy() },
+                                    )
+                                    .padding(start = 18.dp, top = 16.dp, bottom = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(acc.issuer, color = C.t1, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(acc.account, color = C.t3, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Crossfade(targetState = copied, animationSpec = tween(120), label = "copied") { isCopied ->
+                                    if (isCopied) {
+                                        Text("已复制", color = C.brass, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                                    } else {
+                                        Text(
+                                            formatCode(st.code),
+                                            color = C.t1,
+                                            fontSize = 24.sp,
+                                            fontFamily = Mono,
+                                            letterSpacing = 1.5.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.semantics { contentDescription = st.code.chunked(1).joinToString(" ") },
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                CountdownRing(st.left, acc.period, 26.dp)
                             }
-                            Text(formatCode(st.code), color = C.t1, fontSize = 25.sp, fontFamily = Mono, letterSpacing = 0.5.sp)
-                            Spacer(Modifier.width(12.dp))
-                            CountdownRing(st.left, acc.period, 28.dp)
+                            Box(
+                                Modifier.size(44.dp).clip(CircleShape).clickable { menu = true },
+                                contentAlignment = Alignment.Center,
+                            ) { MoreDots() }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("复制", color = C.t1, fontSize = 14.sp) },
+                                    onClick = {
+                                        menu = false
+                                        copy()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("查看详情", color = C.t1, fontSize = 14.sp) },
+                                    onClick = {
+                                        menu = false
+                                        onDetail(acc.id)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -109,15 +212,40 @@ fun HomeScreen(accounts: List<Account>, onCopy: (String) -> Unit, onDetail: (Str
 }
 
 @Composable
-fun CountdownRing(left: Int, period: Int, size: androidx.compose.ui.unit.Dp, showText: Boolean = true) {
-    val color = if (left <= 5) C.brass else C.t2
-    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+private fun MoreDots(tint: Color = C.t3) {
+    Canvas(Modifier.size(18.dp)) {
+        val r = 1.6.dp.toPx()
+        val cx = size.width / 2f
+        drawCircle(tint, r, Offset(cx, size.height * 0.22f))
+        drawCircle(tint, r, Offset(cx, size.height * 0.5f))
+        drawCircle(tint, r, Offset(cx, size.height * 0.78f))
+    }
+}
+
+@Composable
+fun CountdownRing(left: Int, period: Int, size: Dp, showText: Boolean = true) {
+    val diameter = size
+    val target = if (period > 0) (left.toFloat() / period).coerceIn(0f, 1f) else 0f
+    val sweep by animateFloatAsState(
+        targetValue = target,
+        animationSpec = tween(1000, easing = LinearEasing),
+        label = "ringSweep",
+    )
+    val color by animateColorAsState(
+        if (left <= 5) C.brass else C.t2,
+        animationSpec = tween(300),
+        label = "ringColor",
+    )
+    Box(Modifier.size(diameter), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
-            val sw = 2.5.dp.toPx()
-            drawArc(C.hair, 0f, 360f, false, style = Stroke(sw))
-            drawArc(color, -90f, 360f * (left.toFloat() / period), false, style = Stroke(sw, cap = StrokeCap.Round))
+            val sw = (diameter * 0.09f).coerceAtLeast(1.5.dp).toPx()
+            val inset = sw / 2f
+            val ringSize = Size(this.size.width - sw, this.size.height - sw)
+            val topLeft = Offset(inset, inset)
+            drawArc(C.hair, 0f, 360f, false, topLeft = topLeft, size = ringSize, style = Stroke(sw))
+            drawArc(color, -90f, 360f * sweep, false, topLeft = topLeft, size = ringSize, style = Stroke(sw, cap = StrokeCap.Round))
         }
-        if (showText) Text(left.toString(), color = C.t3, fontSize = 9.sp)
+        if (showText) Text(left.toString(), color = C.t2, fontSize = 10.sp)
     }
 }
 
@@ -138,14 +266,47 @@ fun DetailScreen(
     var issuer by remember(acc.id) { mutableStateOf(acc.issuer) }
     var account by remember(acc.id) { mutableStateOf(acc.account) }
     var showSecret by remember { mutableStateOf(false) }
+    var confirmExit by remember { mutableStateOf(false) }
     val st = codeAt(acc, now)
     val changed = issuer != acc.issuer || account != acc.account
 
+    BackHandler(enabled = changed) { confirmExit = true }
+
+    if (confirmExit) {
+        AlertDialog(
+            onDismissRequest = { confirmExit = false },
+            title = { Text("放弃修改？", color = C.t1, fontSize = 17.sp, fontWeight = FontWeight.Medium) },
+            text = { Text("发行方或账户名的改动还没有保存", color = C.t2, fontSize = 14.sp) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmExit = false
+                        onBack()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = C.brass),
+                ) { Text("放弃") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmExit = false },
+                    colors = ButtonDefaults.textButtonColors(contentColor = C.t2),
+                ) { Text("继续编辑") }
+            },
+            containerColor = Color(0xFF161B26),
+            titleContentColor = C.t1,
+            textContentColor = C.t2,
+        )
+    }
+
     Column(Modifier.fillMaxSize()) {
-        PageHeader("账户详情", "长按列表可再次进入", onBack = onBack)
+        PageHeader(
+            "账户详情",
+            "TOTP · ${acc.digits} 位",
+            onBack = { if (changed) confirmExit = true else onBack() },
+        )
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 40.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Glass(Modifier.fillMaxWidth(), radius = 24.dp) {
                 Column(
@@ -154,7 +315,7 @@ fun DetailScreen(
                 ) {
                     Text(acc.issuer, color = C.t2, fontSize = 13.sp)
                     Spacer(Modifier.height(8.dp))
-                    Text(formatCode(st.code), color = C.t1, fontSize = 40.sp, fontFamily = Mono, letterSpacing = 1.sp)
+                    Text(formatCode(st.code), color = C.t1, fontSize = 40.sp, fontFamily = Mono, letterSpacing = 2.sp)
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CountdownRing(st.left, acc.period, 18.dp, showText = false)
@@ -164,7 +325,7 @@ fun DetailScreen(
                 }
             }
             Glass(Modifier.fillMaxWidth(), radius = 24.dp) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Field("发行方", issuer, { issuer = it })
                     Field("账户", account, { account = it })
                     PrimaryButton("保存", onClick = { onSave(issuer.trim(), account.trim()) }, enabled = changed)
@@ -181,7 +342,7 @@ fun DetailScreen(
                         action = if (showSecret) "隐藏" else "显示",
                         onAction = { showSecret = !showSecret },
                     )
-                    InfoRow("otpauth 链接", "点击复制", onClick = { onCopy(toUri(acc)) })
+                    InfoRow("otpauth 链接", "点击复制", valueColor = C.brass, onClick = { onCopy(toUri(acc)) })
                 }
             }
             Box(
@@ -201,19 +362,37 @@ fun DetailScreen(
 }
 
 @Composable
-private fun InfoRow(label: String, value: String, action: String? = null, onAction: (() -> Unit)? = null, onClick: (() -> Unit)? = null) {
+private fun InfoRow(
+    label: String,
+    value: String,
+    valueColor: Color = C.t1,
+    action: String? = null,
+    onAction: (() -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+) {
     Row(
         Modifier.fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = C.t2, fontSize = 13.sp)
-        Spacer(Modifier.weight(1f))
-        Text(value, color = C.t1, fontSize = 13.sp, fontFamily = Mono)
+        Text(label, color = C.t2, fontSize = 13.sp, modifier = Modifier.weight(0.35f))
+        Text(
+            value,
+            color = valueColor,
+            fontSize = 13.sp,
+            fontFamily = Mono,
+            textAlign = TextAlign.End,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
         if (action != null) {
-            Spacer(Modifier.width(10.dp))
-            Text(action, color = C.brass, fontSize = 13.sp, modifier = Modifier.clickable { onAction?.invoke() })
+            Spacer(Modifier.width(4.dp))
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).clickable { onAction?.invoke() },
+                contentAlignment = Alignment.Center,
+            ) { Text(action, color = C.brass, fontSize = 13.sp) }
         }
     }
 }
@@ -228,7 +407,7 @@ fun ManualScreen(onBack: () -> Unit, onAddUri: (String) -> Unit, onAddManual: (S
         PageHeader("手动输入", "粘贴链接或填写密钥", onBack = onBack)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 40.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Glass(Modifier.fillMaxWidth(), radius = 24.dp) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -240,7 +419,15 @@ fun ManualScreen(onBack: () -> Unit, onAddUri: (String) -> Unit, onAddManual: (S
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Field("发行方", issuer, { issuer = it }, placeholder = "例如 GitHub")
                     Field("账户", account, { account = it }, placeholder = "例如 you@example.com")
-                    Field("密钥", secret, { secret = it }, placeholder = "A-Z 和 2-7", mono = true)
+                    Field(
+                        "密钥",
+                        secret,
+                        { secret = it.filter { ch -> ch.isLetterOrDigit() }.uppercase() },
+                        placeholder = "A-Z 和 2-7",
+                        mono = true,
+                        autoCorrect = false,
+                        capitalization = KeyboardCapitalization.Characters,
+                    )
                     PrimaryButton("添加", onClick = { onAddManual(issuer.trim(), account.trim(), secret) }, enabled = secret.isNotBlank())
                 }
             }
@@ -256,7 +443,9 @@ fun PasswordScreen(
 ) {
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
+    var show by remember { mutableStateOf(false) }
+    var passwordError by remember { mutableStateOf<String?>(null) }
+    var confirmError by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize()) {
         PageHeader(
             if (exporting) "加密备份" else "输入备份密码",
@@ -271,31 +460,43 @@ fun PasswordScreen(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Field(
                         "密码", password,
-                        { password = it; error = null },
+                        { password = it; passwordError = null; confirmError = null },
                         placeholder = if (exporting) "至少 8 位" else "备份密码",
-                        secure = true,
+                        secure = !show,
+                        error = passwordError,
+                        autoCorrect = false,
+                        labelAction = {
+                            Text(
+                                if (show) "隐藏" else "显示",
+                                color = C.brass,
+                                fontSize = 12.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { show = !show }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        },
                     )
                     if (exporting) {
                         Field(
                             "再输一次", confirm,
-                            { confirm = it; error = null },
+                            { confirm = it; confirmError = null },
                             placeholder = "再输一次",
-                            secure = true,
+                            secure = !show,
+                            error = confirmError,
+                            autoCorrect = false,
                         )
                     }
                 }
             }
-            if (error != null) Text(error!!, color = C.danger, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
             PrimaryButton(
                 if (exporting) "导出" else "解锁",
                 enabled = password.isNotEmpty(),
                 onClick = {
-                    if (exporting && password.length < 8) {
-                        error = "密码至少 8 位"
-                    } else if (exporting && password != confirm) {
-                        error = "两次输入的密码不一样"
-                    } else {
-                        error = onSubmit(password)
+                    when {
+                        exporting && password.length < 8 -> passwordError = "密码至少 8 位"
+                        exporting && password != confirm -> confirmError = "两次输入的密码不一样"
+                        else -> passwordError = onSubmit(password)
                     }
                 },
             )
@@ -313,24 +514,32 @@ fun ExportQrScreen(accounts: List<Account>, startIndex: Int, onBack: () -> Unit)
             onBack = onBack,
         )
         if (accounts.isNotEmpty()) {
-            val acc = accounts[index]
-            val uri = remember(acc) { toUri(acc) }
-            val bmp = remember(uri) { qrBitmap(uri, 640) }
             Column(
                 Modifier.fillMaxSize().padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Glass(Modifier.fillMaxWidth(), radius = 28.dp) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(Modifier.clip(RoundedCornerShape(16.dp)).background(Color.White).padding(12.dp)) {
-                            Image(bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.size(240.dp))
+                AnimatedContent(
+                    targetState = index,
+                    transitionSpec = {
+                        val dir = if (targetState > initialState) 1 else -1
+                        (slideInHorizontally(tween(220)) { it / 5 * dir } + fadeIn(tween(180))) togetherWith fadeOut(tween(140))
+                    },
+                    label = "qrPage",
+                ) { i ->
+                    val acc = accounts[i.coerceIn(0, accounts.lastIndex)]
+                    val bmp = remember(acc) { qrBitmap(toUri(acc), 480) }
+                    Glass(Modifier.fillMaxWidth(), radius = 28.dp) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(Modifier.clip(RoundedCornerShape(16.dp)).background(Color.White).padding(12.dp)) {
+                                Image(bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.size(240.dp))
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            Text(acc.issuer, color = C.t1, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text(acc.account, color = C.t3, fontSize = 13.sp)
                         }
-                        Spacer(Modifier.height(16.dp))
-                        Text(acc.issuer, color = C.t1, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text(acc.account, color = C.t3, fontSize = 13.sp)
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -340,14 +549,14 @@ fun ExportQrScreen(accounts: List<Account>, startIndex: Int, onBack: () -> Unit)
                             Modifier.fillMaxWidth().height(48.dp)
                                 .clickable(enabled = index > 0) { index-- },
                             contentAlignment = Alignment.Center,
-                        ) { Text("上一个", color = if (index > 0) C.t1 else C.t3.copy(alpha = 0.4f), fontSize = 14.sp) }
+                        ) { Text("上一个", color = if (index > 0) C.t1 else C.t3.copy(alpha = 0.6f), fontSize = 14.sp) }
                     }
                     Glass(Modifier.weight(1f), radius = 16.dp) {
                         Box(
                             Modifier.fillMaxWidth().height(48.dp)
                                 .clickable(enabled = index < accounts.size - 1) { index++ },
                             contentAlignment = Alignment.Center,
-                        ) { Text("下一个", color = if (index < accounts.size - 1) C.t1 else C.t3.copy(alpha = 0.4f), fontSize = 14.sp) }
+                        ) { Text("下一个", color = if (index < accounts.size - 1) C.t1 else C.t3.copy(alpha = 0.6f), fontSize = 14.sp) }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -367,10 +576,15 @@ fun IoScreen(
     onPickFile: () -> Unit,
     onAlbumImport: () -> Unit,
 ) {
+    val haze = LocalHaze.current
     Column(Modifier.fillMaxSize()) {
         PageHeader("导入导出", "${accounts.size} 个账户")
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 110.dp),
+            Modifier.fillMaxSize()
+                .then(if (haze != null) Modifier.hazeSource(haze) else Modifier)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 110.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text("导出", color = C.t2, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
@@ -406,7 +620,7 @@ enum class Tab { Codes, Scan, Io }
 @Composable
 fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Glass(Modifier.fillMaxWidth(), radius = 28.dp) {
+        Glass(Modifier.fillMaxWidth(), radius = 28.dp, blur = true) {
             Row(Modifier.fillMaxWidth().height(58.dp), verticalAlignment = Alignment.CenterVertically) {
                 TabItem("验证码", R.drawable.ic_shield, current == Tab.Codes, Modifier.weight(1f)) { onSelect(Tab.Codes) }
                 TabItem("扫码", R.drawable.ic_scan, current == Tab.Scan, Modifier.weight(1f)) { onSelect(Tab.Scan) }
@@ -419,17 +633,27 @@ fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
 @Composable
 private fun TabItem(label: String, icon: Int, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
+    val bg by animateColorAsState(
+        if (active) C.t1 else Color.Transparent,
+        animationSpec = tween(200),
+        label = "tabBg",
+    )
+    val fg by animateColorAsState(
+        if (active) C.ink else C.t3,
+        animationSpec = tween(200),
+        label = "tabFg",
+    )
     Column(
         modifier
             .padding(horizontal = 6.dp)
             .clip(shape)
-            .then(if (active) Modifier.background(C.t1) else Modifier)
+            .background(bg)
             .clickable(onClick = onClick)
-            .padding(vertical = 6.dp),
+            .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Ico(icon, if (active) C.ink else C.t3)
+        Ico(icon, fg)
         Spacer(Modifier.height(2.dp))
-        Text(label, color = if (active) C.ink else C.t3, fontSize = 11.sp)
+        Text(label, color = fg, fontSize = 11.sp)
     }
 }

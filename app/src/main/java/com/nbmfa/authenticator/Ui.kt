@@ -1,23 +1,29 @@
 package com.nbmfa.authenticator
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -32,7 +38,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,9 +50,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -55,48 +68,58 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
 object C {
     val bg = Color(0xFF090C12)
     val t1 = Color(0xFFEEF0F5)
     val t2 = Color(0xFFA3A9B8)
-    val t3 = Color(0xFF7A8296)
+    val t3 = Color(0xFF8A92A6)
     val brass = Color(0xFFD9A55A)
-    val hair = Color(0x1AEEF0F5)
+    val hair = Color(0x24EEF0F5)
     val danger = Color(0xFFE08A80)
     val ink = Color(0xFF0C0F15)
+    val card = Color(0x99101520)
+    val cardRim = Color(0x14FFFFFF)
+    val fallback = Color(0xCC141926)
 }
 
 val Mono = FontFamily.Monospace
 val LocalHaze = compositionLocalOf<HazeState?> { null }
+
+/** 只有浮在滚动内容之上的表面（BottomBar / Toast）才用毛玻璃。 */
+val HazeCardStyle = HazeStyle(
+    backgroundColor = Color(0x66101520),
+    tint = HazeTint(Color(0x0FFFFFFF)),
+    blurRadius = 20.dp,
+    fallbackTint = HazeTint(C.fallback),
+)
 
 @Composable
 fun Ico(@DrawableRes id: Int, tint: Color = C.t2, size: Dp = 18.dp) {
     Icon(painterResource(id), contentDescription = null, tint = tint, modifier = Modifier.size(size))
 }
 
+/**
+ * 普通卡片：静态半透明填充 + 顶部高光。
+ * blur = true：真正浮在滚动内容之上时（BottomBar / Toast）用 hazeEffect 模糊身后的内容。
+ */
 @Composable
-fun Glass(modifier: Modifier = Modifier, radius: Dp = 24.dp, content: @Composable BoxScope.() -> Unit) {
-    val haze = LocalHaze.current
+fun Glass(
+    modifier: Modifier = Modifier,
+    radius: Dp = 24.dp,
+    blur: Boolean = false,
+    content: @Composable BoxScope.() -> Unit,
+) {
     val shape = RoundedCornerShape(radius)
-    val style = remember {
-        HazeStyle(
-            backgroundColor = Color(0x66101520),
-            tint = HazeTint(Color(0x0FFFFFFF)),
-            blurRadius = 20.dp,
-            fallbackTint = HazeTint(Color(0xCC141926)),
-        )
-    }
+    val haze = LocalHaze.current
     val base = modifier.clip(shape)
-    val m = if (haze != null) {
-        base
-            .hazeEffect(state = haze, style = style)
-            .border(1.dp, C.hair, shape)
-    } else {
-        base
-            .background(Color(0xCC141926))
+    val m = when {
+        blur && haze != null -> base.hazeEffect(state = haze, style = HazeCardStyle).border(1.dp, C.hair, shape)
+        blur -> base.background(C.fallback).border(1.dp, C.hair, shape)
+        else -> base
+            .background(C.card)
+            .background(Brush.verticalGradient(listOf(C.cardRim, Color(0x00FFFFFF))))
             .border(1.dp, C.hair, shape)
     }
     Box(m, content = content)
@@ -107,7 +130,7 @@ fun AmbientLight(modifier: Modifier = Modifier) {
     Canvas(modifier) {
         drawRect(
             Brush.radialGradient(
-                0f to Color(0x9E4A6896), 0.55f to Color(0x334A6896), 1f to Color(0x004A6896),
+                0f to Color(0x664A6896), 0.55f to Color(0x334A6896), 1f to Color(0x004A6896),
                 center = Offset(0f, 0f), radius = size.width * 1.1f,
             )
         )
@@ -120,21 +143,16 @@ fun AmbientLight(modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * HazeState 始终 remember，只通过 LocalHaze 决定这一屏是否参与模糊，
+ * 这样切 tab 时不会因为分支切换而重建整棵子树。
+ */
 @Composable
 fun Page(haze: Boolean = true, content: @Composable () -> Unit) {
-    if (!haze) {
-        CompositionLocalProvider(LocalHaze provides null) {
-            Box(Modifier.fillMaxSize().background(C.bg)) {
-                AmbientLight(Modifier.matchParentSize())
-                content()
-            }
-        }
-        return
-    }
     val state = rememberHazeState()
     Box(Modifier.fillMaxSize().background(C.bg)) {
-        AmbientLight(Modifier.matchParentSize().hazeSource(state))
-        CompositionLocalProvider(LocalHaze provides state) { content() }
+        AmbientLight(Modifier.matchParentSize())
+        CompositionLocalProvider(LocalHaze provides if (haze) state else null) { content() }
     }
 }
 
@@ -146,12 +164,11 @@ fun PageHeader(title: String, subtitle: String = "", onBack: (() -> Unit)? = nul
     ) {
         if (onBack != null) {
             Box(
-                Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onBack),
+                Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onBack),
                 contentAlignment = Alignment.Center,
             ) { Ico(R.drawable.ic_chevron, C.t2) }
-            Spacer(Modifier.width(4.dp))
         }
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(start = if (onBack != null) 4.dp else 0.dp)) {
             Text(title, color = C.t1, fontSize = 28.sp, fontWeight = FontWeight.Medium, lineHeight = 32.sp)
             if (subtitle.isNotEmpty()) Text(subtitle, color = C.t2, fontSize = 13.sp, lineHeight = 20.sp)
         }
@@ -182,9 +199,33 @@ fun Field(
     mono: Boolean = false,
     singleLine: Boolean = true,
     keyboardType: KeyboardType = KeyboardType.Text,
+    error: String? = null,
+    autoCorrect: Boolean = true,
+    capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
+    labelAction: (@Composable () -> Unit)? = null,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val borderColor by animateColorAsState(
+        when {
+            error != null -> C.danger.copy(alpha = 0.6f)
+            focused -> C.brass.copy(alpha = 0.55f)
+            else -> C.hair
+        },
+        animationSpec = tween(150),
+        label = "fieldBorder",
+    )
     Column(Modifier.fillMaxWidth()) {
-        Text(label, color = C.t3, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, color = C.t3, fontSize = 12.sp)
+            if (labelAction != null) {
+                Spacer(Modifier.weight(1f))
+                labelAction()
+            }
+        }
         BasicTextField(
             value = value,
             onValueChange = onChange,
@@ -195,7 +236,12 @@ fun Field(
             ),
             cursorBrush = SolidColor(C.brass),
             visualTransformation = if (secure) PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = keyboardType,
+                capitalization = capitalization,
+                autoCorrectEnabled = autoCorrect,
+            ),
+            interactionSource = interaction,
             modifier = Modifier.fillMaxWidth(),
             decorationBox = { inner ->
                 Box(
@@ -203,7 +249,7 @@ fun Field(
                         .height(if (singleLine) 48.dp else 88.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0x14FFFFFF))
-                        .border(1.dp, C.hair, RoundedCornerShape(12.dp))
+                        .border(1.dp, borderColor, RoundedCornerShape(12.dp))
                         .padding(horizontal = 14.dp),
                     contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart,
                 ) {
@@ -214,6 +260,18 @@ fun Field(
                 }
             },
         )
+        AnimatedVisibility(
+            visible = error != null,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(120)),
+        ) {
+            Text(
+                error.orEmpty(),
+                color = C.danger,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+            )
+        }
     }
 }
 
@@ -247,10 +305,23 @@ fun RowItem(
 
 @Composable
 fun Toast(text: String?) {
-    if (text == null) return
+    // 退场动画期间还需要一段文案，所以留一份最后一次显示的内容
+    var last by remember { mutableStateOf("") }
+    if (text != null) last = text
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        Glass(Modifier.padding(bottom = 100.dp), radius = 16.dp) {
-            Text(text, color = C.t1, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        AnimatedVisibility(
+            visible = text != null,
+            enter = fadeIn(tween(160)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 3 },
+            exit = fadeOut(tween(120)),
+            modifier = Modifier.navigationBarsPadding().padding(bottom = 88.dp),
+        ) {
+            Glass(
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                radius = 16.dp,
+                blur = true,
+            ) {
+                Text(last, color = C.t1, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            }
         }
     }
 }
